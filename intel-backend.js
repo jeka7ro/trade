@@ -340,8 +340,90 @@ function createIntelEngine(deps) {
   }
 
   // ─── 1. MARKET OVERVIEW, MACRO, 11 SECTORS, BREADTH & HEATMAP ───────────
+  function analyzeIbdDistributionAndFtd(bars, sym) {
+    if (!Array.isArray(bars) || bars.length < 10) {
+      return { sym, d25: 0, d5: 0, distDates: [], ftdConfirmed: false, ftdDate: null, ftdGainPct: null, rallyDayCount: 0, aboveSma21: null, aboveSma50: null };
+    }
+    const clean = bars.filter(b => b && b.close > 0 && b.time > 0);
+    const n = clean.length;
+    const startIdx = Math.max(1, n - 25);
+    const activeDist = [];
+    for (let i = startIdx; i < n; i++) {
+      const cur = clean[i];
+      const prev = clean[i - 1];
+      const chgPct = prev.close > 0 ? ((cur.close - prev.close) / prev.close) * 100 : 0;
+      if (chgPct <= -0.2 && (cur.volume || 0) > (prev.volume || 0)) {
+        // Check IBD +5% invalidation rule on subsequent sessions
+        let invalidated = false;
+        for (let j = i + 1; j < n; j++) {
+          if (clean[j].close >= cur.close * 1.05) {
+            invalidated = true;
+            break;
+          }
+        }
+        if (!invalidated) {
+          activeDist.push({
+            idx: i,
+            date: new Date(cur.time * 1000).toISOString().slice(0, 10),
+            chgPct: Number(chgPct.toFixed(2))
+          });
+        }
+      }
+    }
+    const d25 = activeDist.length;
+    const d5 = activeDist.filter(d => d.idx >= n - 5).length;
+
+    // Follow-Through Day (O'Neil: Day 4+ off 20-day swing low with >= +1.25% close on higher volume)
+    const lookbackStart = Math.max(0, n - 20);
+    let lowIdx = lookbackStart;
+    for (let i = lookbackStart + 1; i < n; i++) {
+      if ((clean[i].low || clean[i].close) < (clean[lowIdx].low || clean[lowIdx].close)) lowIdx = i;
+    }
+    const rallyDayCount = Math.max(0, (n - 1) - lowIdx);
+    let ftdConfirmed = false;
+    let ftdDate = null;
+    let ftdGainPct = null;
+    if (rallyDayCount >= 3) {
+      const lowFloor = clean[lowIdx].low || clean[lowIdx].close;
+      for (let i = lowIdx + 3; i < Math.min(n, lowIdx + 13); i++) {
+        if ((clean[i].low || clean[i].close) < lowFloor) break;
+        const prevC = clean[i - 1]?.close || 0;
+        const pct = prevC > 0 ? ((clean[i].close - prevC) / prevC) * 100 : 0;
+        if (pct >= 1.25 && (clean[i].volume || 0) > (clean[i - 1]?.volume || 0)) {
+          ftdConfirmed = true;
+          ftdDate = new Date(clean[i].time * 1000).toISOString().slice(0, 10);
+          ftdGainPct = Number(pct.toFixed(2));
+          break;
+        }
+      }
+    }
+
+    const lastC = clean[n - 1].close;
+    const sma = (len) => {
+      if (n < len) return null;
+      let s = 0;
+      for (let i = n - len; i < n; i++) s += clean[i].close;
+      return s / len;
+    };
+    const sma21 = sma(21);
+    const sma50 = sma(50);
+
+    return {
+      sym,
+      d25,
+      d5,
+      distDates: activeDist.slice(-6).map(d => `${d.date.slice(5)} (${d.chgPct}%)`),
+      ftdConfirmed,
+      ftdDate,
+      ftdGainPct,
+      rallyDayCount,
+      aboveSma21: sma21 != null ? lastC >= sma21 : null,
+      aboveSma50: sma50 != null ? lastC >= sma50 : null
+    };
+  }
+
   async function fetchMarketOverview(forceRefresh = false) {
-    const cacheKey = 'intel:mkt_overview:v1';
+    const cacheKey = 'intel:mkt_overview:v2';
     if (!forceRefresh) {
       const hit = getCached(cacheKey, 55000);
       if (hit) return hit;
@@ -356,7 +438,7 @@ function createIntelEngine(deps) {
       'relative_volume_10d_calc', 'market_cap_basic', 'sector', 'RSI', 'Perf.W', 'SMA50'
     ];
 
-    const [quoteMap, topCapRows, breadthRows] = await Promise.all([
+    const [quoteMap, topCapRows, breadthRows, spyDailyRes, qqqDailyRes] = await Promise.all([
       fetchYahooQuoteBatch(allSyms),
       tvScan(
         heatmapCols,
@@ -380,7 +462,9 @@ function createIntelEngine(deps) {
         'Value.Traded',
         'desc',
         250
-      )
+      ),
+      fetchYahooBars('SPY', '1d', '3mo', false).catch(() => ({ bars: [] })),
+      fetchYahooBars('QQQ', '1d', '3mo', false).catch(() => ({ bars: [] }))
     ]);
 
     const macro = MACRO_SYMBOLS.map(m => {
@@ -482,6 +566,42 @@ function createIntelEngine(deps) {
       ? 'Favorabil small-caps / momentum'
       : (rut <= -0.8 || vix >= 24 ? 'Presiune pe small-caps (beta ridicat)' : 'Neutru pe small-caps');
 
+    // IBD Distribution Days + FTD + Exposure Coach (O'Neil / TraderMonty framework)
+    const spyIbd = analyzeIbdDistributionAndFtd(spyDailyRes?.bars || [], 'SPY');
+    const qqqIbd = analyzeIbdDistributionAndFtd(qqqDailyRes?.bars || [], 'QQQ');
+    const maxDist25 = Math.max(spyIbd.d25, qqqIbd.d25);
+    const secChg = (s) => sectors.find(x => x.sym === s)?.chgPct ?? 0;
+    const defAvg = (secChg('XLU') + secChg('XLP') + secChg('XLV')) / 3;
+    const groAvg = (secChg('XLK') + secChg('XLY')) / 2;
+    const defensiveSpread = Number((defAvg - groAvg).toFixed(2));
+
+    let ibdRiskLevel = 'NORMAL';
+    let exposureCeiling = '75–100%';
+    let exposurePosture = 'Intrări Noi Permise (Risk-On)';
+    let exposureTone = 'up';
+    if (maxDist25 >= 7 || (maxDist25 >= 6 && vix >= 24)) {
+      ibdRiskLevel = 'SEVERE';
+      exposureCeiling = '0–25%';
+      exposurePosture = 'Prioritate Cash / Protecție Capital';
+      exposureTone = 'dn';
+    } else if (maxDist25 >= 5 || (pctAboveSma50 != null && pctAboveSma50 < 36)) {
+      ibdRiskLevel = 'HIGH';
+      exposureCeiling = '25–45%';
+      exposurePosture = 'Defensiv — Risc Redus';
+      exposureTone = 'dn';
+    } else if (maxDist25 >= 3 || regimeScore < 52) {
+      ibdRiskLevel = 'CAUTION';
+      exposureCeiling = '50–70%';
+      exposurePosture = 'Selectiv — Doar Setup-uri A+';
+      exposureTone = 'amber';
+    }
+    const ftdNote = (spyIbd.ftdConfirmed || qqqIbd.ftdConfirmed)
+      ? `Follow-Through Day (FTD) confirmat (${spyIbd.ftdConfirmed ? `SPY ${spyIbd.ftdDate}` : `QQQ ${qqqIbd.ftdDate}`}).`
+      : 'Fără FTD activ în ultimele 12 sesiuni.';
+    const rotNote = defensiveSpread >= 0.8
+      ? 'Rotație defensivă activă (XLU/XLP/XLV bat XLK/XLY).'
+      : (defensiveSpread <= -0.8 ? 'Rotație ofensivă pe Growth/Tech.' : 'Rotație sectorială echilibrată.');
+
     const pack = {
       ok: true,
       updatedAt: new Date().toISOString(),
@@ -493,6 +613,16 @@ function createIntelEngine(deps) {
         tone: regimeTone,
         smallCapBias,
         summary: `S&P ${spx >= 0 ? '+' : ''}${spx.toFixed(2)}% · NASDAQ ${nasdaq >= 0 ? '+' : ''}${nasdaq.toFixed(2)}% · RUT ${rut >= 0 ? '+' : ''}${rut.toFixed(2)}% · VIX ${vix != null ? vix.toFixed(2) : '—'} · Breadth ${breadthPctUp.toFixed(0)}% verzi`
+      },
+      ibdExposure: {
+        spy: spyIbd,
+        qqq: qqqIbd,
+        riskLevel: ibdRiskLevel,
+        exposureCeiling,
+        posture: exposurePosture,
+        tone: exposureTone,
+        defensiveSpread,
+        summary: `SPY: ${spyIbd.d25} zile distribuție, QQQ: ${qqqIbd.d25} zile (fereastră 25z). ${ftdNote} ${rotNote}`
       },
       macro,
       sectors,
@@ -1954,6 +2084,66 @@ function createIntelEngine(deps) {
         breakoutDayHigh: f5m.breakoutDayHigh,
         recoveryBounce: f5m.recoveryBounce,
         isExtended,
+        swingSetups: (() => {
+          // Aggregate 5m bars into daily sessions for Minervini VCP & Stockbee Burst / Exhaustion Hammer
+          const byDay = new Map();
+          for (const b of bars) {
+            const dKey = new Date(b.time * 1000).toISOString().slice(0, 10);
+            const cur = byDay.get(dKey);
+            if (!cur) byDay.set(dKey, { o: b.open, h: b.high, l: b.low, c: b.close, v: b.volume || 0 });
+            else {
+              cur.h = Math.max(cur.h, b.high);
+              cur.l = Math.min(cur.l, b.low);
+              cur.c = b.close;
+              cur.v += (b.volume || 0);
+            }
+          }
+          const dArr = Array.from(byDay.values());
+          const dLast = dArr[dArr.length - 1] || null;
+          const prevDays = dArr.slice(-6, -1);
+          const rangePct = d => (d && d.c > 0 ? ((d.h - d.l) / d.c) * 100 : 99);
+          const avgPrevRange = prevDays.length ? prevDays.reduce((s, x) => s + rangePct(x), 0) / prevDays.length : 99;
+          const lastRange = rangePct(dLast);
+          const avgPrevVol = prevDays.length ? prevDays.reduce((s, x) => s + (x.v || 0), 0) / prevDays.length : 0;
+          const high10d = dArr.length ? Math.max(...dArr.map(x => x.h)) : price;
+          const dist10dHighPct = high10d > 0 ? ((high10d - price) / high10d) * 100 : 99;
+
+          // 1. Mark Minervini VCP (Volatility Contraction + Volume Dry-up near 10d pivot)
+          const vcp = Boolean(
+            dLast && prevDays.length >= 2 &&
+            ((lastRange < avgPrevRange * 0.82 && lastRange <= 5.5) || f5m.isTightCoil) &&
+            dist10dHighPct <= 6.5 &&
+            (avgPrevVol <= 0 || dLast.v <= avgPrevVol * 1.15 || f5m.isTightCoil)
+          );
+
+          // 2. Stockbee Momentum Burst (+4% breakout with range & volume expansion)
+          const momentumBurst = Boolean(
+            chgPct >= 3.8 &&
+            (rvol10d >= 1.35 || f5m.volAccel5m >= 1.8) &&
+            f5m.distFromHodPct >= -3.0 &&
+            f5m.pctFromDayLow >= 2.2
+          );
+
+          // 3. Stockbee Exhaustion Hammer (pullback / oversold + long lower wick reclaim on volume)
+          const dBody = dLast ? Math.abs(dLast.c - dLast.o) : 0;
+          const dLowerWick = dLast ? (Math.min(dLast.o, dLast.c) - dLast.l) : 0;
+          const dSpan = dLast ? Math.max(1e-6, dLast.h - dLast.l) : 1;
+          const closePos = dLast ? (dLast.c - dLast.l) / dSpan : 0;
+          const priorPullback = (rsiDaily != null && rsiDaily <= 46) || safeNum(tv['Perf.W'], 0) <= -4 || chgPct <= 1.5;
+          const exhaustionHammer = Boolean(
+            dLast && priorPullback &&
+            dLowerWick >= Math.max(dBody * 1.35, dLast.c * 0.015) &&
+            closePos >= 0.55 &&
+            f5m.pctFromDayLow >= 1.8 &&
+            (rvol10d >= 1.1 || f5m.volAccel5m >= 1.3 || f5m.buyPressurePct >= 54)
+          );
+
+          const tags = [];
+          if (vcp) tags.push('VCP');
+          if (momentumBurst) tags.push('BURST +4%');
+          if (exhaustionHammer) tags.push('HAMMER');
+          return { vcp, momentumBurst, exhaustionHammer, tags };
+        })(),
         earlyScore: scoreRes.total,
         scoreBreakdown: scoreRes.breakdown,
         fiveScores,
@@ -2060,6 +2250,12 @@ function createIntelEngine(deps) {
       filtered = enriched.filter(x => x.setupCategory === 'breakout_confirmed' || x.categoryFlags?.breakout_confirmed);
     } else if (cleanMode === 'reversal_accum') {
       filtered = enriched.filter(x => x.setupCategory === 'reversal_accum' || x.categoryFlags?.reversal_accum);
+    } else if (cleanMode === 'vcp') {
+      filtered = enriched.filter(x => x.swingSetups?.vcp);
+    } else if (cleanMode === 'momentum_burst') {
+      filtered = enriched.filter(x => x.swingSetups?.momentumBurst);
+    } else if (cleanMode === 'exhaustion_hammer') {
+      filtered = enriched.filter(x => x.swingSetups?.exhaustionHammer);
     } else if (cleanMode === 'smallcap') {
       // Strict Small Cap enforcement (< $5B only; never leak TSLA/MSFT/LULU)
       filtered = enriched.filter(x => x.isSmallCap);
@@ -2106,6 +2302,9 @@ function createIntelEngine(deps) {
       volume_explosion: enriched.filter(x => x.setupCategory === 'volume_explosion' || x.categoryFlags?.volume_explosion).length,
       breakout_confirmed: enriched.filter(x => x.setupCategory === 'breakout_confirmed' || x.categoryFlags?.breakout_confirmed).length,
       reversal_accum: enriched.filter(x => x.setupCategory === 'reversal_accum' || x.categoryFlags?.reversal_accum).length,
+      vcp: enriched.filter(x => x.swingSetups?.vcp).length,
+      momentum_burst: enriched.filter(x => x.swingSetups?.momentumBurst).length,
+      exhaustion_hammer: enriched.filter(x => x.swingSetups?.exhaustionHammer).length,
       smallcap: enriched.filter(x => x.isSmallCap).length,
       watchlist: enriched.filter(x => x.inWatchlist).length
     };

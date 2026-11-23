@@ -3465,6 +3465,24 @@ const requestHandler = async (req, res) => {
       if (!authGate?.body?.authenticated || !authGate?.body?.user) {
         return sendJson(res, 401, { ok: false, error: 'Autentificare necesară pentru eToro API.' });
       }
+      const isAdminUser = authGate.body.user.role === 'admin';
+      if (!isAdminUser) {
+        if (pathname === '/api/etoro/status' && req.method === 'GET') {
+          return sendJson(res, 200, {
+            ok: true,
+            securityMode: 'STRICT_READ_ONLY',
+            credentials: { configured: false, maskedApiKey: '', maskedUserKey: '' },
+            account: { status: 'Disconnected', enabled: false, lastSyncAt: null, lastError: null },
+            latestSnapshot: null,
+            latestPositions: [],
+            openPositionsCount: 0,
+            recentHistory: [],
+            recentLogs: [],
+            notifications: []
+          });
+        }
+        return sendJson(res, 403, { ok: false, error: 'Integrarea eToro este izolată strict pe contul administratorului.' });
+      }
 
       if (pathname === '/api/etoro/status' && req.method === 'GET') {
         return sendJson(res, 200, etoroSvc.getStatus('default'));

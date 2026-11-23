@@ -10,3 +10,5 @@ inject_scanner.py
 *.pdf
 .cloudflared
 .cloudflared.tgz
+.agents/
+*.bak

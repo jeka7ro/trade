@@ -270,7 +270,17 @@
         stateIntel.portfolioTickBusy = true;
         try {
           if (stateIntel.etoroStatus?.credentials?.configured) {
-            await fetch('/api/etoro/sync', { method: 'POST' }).catch(() => { });
+            const tok = bridge().getAuthToken?.() || localStorage.getItem('tp_auth_token_v1') || '';
+            const r = await fetch('/api/etoro/sync', {
+              method: 'POST',
+              headers: tok ? { Authorization: `Bearer ${tok}` } : {}
+            }).catch(() => null);
+            if (r && r.ok) {
+              const j = await r.json().catch(() => null);
+              if (j?.realPortfolio?.assets?.length) {
+                try { await bridge().saveRealPortfolio?.(j.realPortfolio); } catch (_) {}
+              }
+            }
           }
           await renderRealPortfolioView(true, true);
         } catch (_) {
@@ -469,6 +479,37 @@
             </div>
           </div>
         </div>
+
+        ${data.ibdExposure ? `
+          <div class="intel-card" style="margin-bottom:12px;">
+            <div class="intel-card-hdr">
+              <div class="intel-card-title">IBD Distribution Days, FTD &amp; Exposure Coach</div>
+              <div class="intel-controls">
+                <span class="pill ${data.ibdExposure.tone === 'up' ? 'pill-buy' : (data.ibdExposure.tone === 'dn' ? 'pill-sell' : 'pill-neut')}">Risc ${esc(data.ibdExposure.riskLevel)} · Expunere ${esc(data.ibdExposure.exposureCeiling)}</span>
+              </div>
+            </div>
+            <div class="intel-kpi-row" style="margin-bottom:8px;">
+              <div class="intel-kpi-card">
+                <div class="intel-kpi-lbl">SPY Distribution Days (25z)</div>
+                <div class="intel-kpi-val tabular ${data.ibdExposure.spy.d25 >= 5 ? 'dn' : (data.ibdExposure.spy.d25 >= 3 ? 'amber' : 'up')}">${data.ibdExposure.spy.d25} zile <small style="font-size:11px;opacity:0.75;">(${data.ibdExposure.spy.d5} în 5z)</small></div>
+                <div class="intel-kpi-sub">${data.ibdExposure.spy.ftdConfirmed ? `FTD Confirmat: ${esc(data.ibdExposure.spy.ftdDate)} (+${data.ibdExposure.spy.ftdGainPct}%)` : `Rally Day #${data.ibdExposure.spy.rallyDayCount} · SMA21 ${data.ibdExposure.spy.aboveSma21 ? 'Deasupra' : 'Sub'}`}</div>
+              </div>
+              <div class="intel-kpi-card">
+                <div class="intel-kpi-lbl">QQQ Distribution Days (25z)</div>
+                <div class="intel-kpi-val tabular ${data.ibdExposure.qqq.d25 >= 5 ? 'dn' : (data.ibdExposure.qqq.d25 >= 3 ? 'amber' : 'up')}">${data.ibdExposure.qqq.d25} zile <small style="font-size:11px;opacity:0.75;">(${data.ibdExposure.qqq.d5} în 5z)</small></div>
+                <div class="intel-kpi-sub">${data.ibdExposure.qqq.ftdConfirmed ? `FTD Confirmat: ${esc(data.ibdExposure.qqq.ftdDate)} (+${data.ibdExposure.qqq.ftdGainPct}%)` : `Rally Day #${data.ibdExposure.qqq.rallyDayCount} · SMA21 ${data.ibdExposure.qqq.aboveSma21 ? 'Deasupra' : 'Sub'}`}</div>
+              </div>
+              <div class="intel-kpi-card">
+                <div class="intel-kpi-lbl">Exposure Coach · Postură</div>
+                <div class="intel-kpi-val ${data.ibdExposure.tone === 'up' ? 'up' : (data.ibdExposure.tone === 'dn' ? 'dn' : 'amber')}" style="font-size:14px;">${esc(data.ibdExposure.posture)}</div>
+                <div class="intel-kpi-sub">Spread Defensiv vs Growth: ${data.ibdExposure.defensiveSpread >= 0 ? '+' : ''}${Number(data.ibdExposure.defensiveSpread || 0).toFixed(2)}%</div>
+              </div>
+            </div>
+            <div class="intel-sub" style="padding:8px 11px;background:var(--bg-elev);border-radius:var(--r-ctrl);border:1px solid var(--border);line-height:1.45;">
+              <strong style="color:var(--text-bright);">Diagnostic Exposure Coach:</strong> ${esc(data.ibdExposure.summary)}
+            </div>
+          </div>
+        ` : ''}
 
         <div class="intel-card">
           <div class="intel-card-hdr">
@@ -782,6 +823,9 @@
         { k: 'volume_explosion', ico: ICO.bolt, l: `2. Volume Explosion (${cnt.volume_explosion ?? 0})` },
         { k: 'breakout_confirmed', ico: ICO.trend, l: `3. Breakout Confirmat (${cnt.breakout_confirmed ?? 0})` },
         { k: 'reversal_accum', ico: ICO.refresh, l: `4. Reversal / Accum (${cnt.reversal_accum ?? 0})` },
+        { k: 'vcp', ico: ICO.layers, l: `VCP Minervini (${cnt.vcp ?? 0})` },
+        { k: 'momentum_burst', ico: ICO.bolt, l: `Burst +4% (${cnt.momentum_burst ?? 0})` },
+        { k: 'exhaustion_hammer', ico: ICO.trend, l: `Hammer Fund (${cnt.exhaustion_hammer ?? 0})` },
         { k: 'smallcap', ico: ICO.filter, l: `Small Caps <$5B (${cnt.smallcap ?? data.smallCapsCount ?? 0})` },
         { k: 'watchlist', ico: ICO.bookmark, l: `Watchlist (${cnt.watchlist ?? 0})` }
       ];
@@ -893,6 +937,7 @@
                       <div class="radar-cell-l1">
                         <button class="intel-sym-btn" type="button" data-picksym="${esc(c.sym)}" title="Deschide ${esc(c.sym)} pe grafic">${renderSymAvatar(c.sym, 'sm')}<span>${esc(c.sym)}</span></button>
                         ${c.newsMeta && c.newsMeta.ageHours <= 36 ? CP_FLAME_SVG : ''}
+                        ${(c.swingSetups?.tags || []).map(tg => `<span class="pill ${tg === 'HAMMER' ? 'pill-buy' : (tg === 'VCP' ? 'pill-neut' : 'pill-buy')}" style="font-size:9px;padding:1px 5px;">${esc(tg)}</span>`).join('')}
                       </div>
                       <div class="radar-cell-l2 tabular">
                         ${c.inWatchlist ? '<strong style="color:var(--tv-blue-lt);">WL</strong> · ' : ''}${fmtCompact(c.mcap)}${c.floatShares ? ` · Flt ${fmtCompact(c.floatShares)}` : ''}
@@ -3532,7 +3577,7 @@
     stage.innerHTML = `
       <div class="intel-head">
         <div class="intel-title-grp pf-title-with-av">
-          ${String(curUser?.username || '').toLowerCase() === 'jeka7ro' ? `<img src="/avatar-jeka7ro.jpg" alt="@jeka7ro" class="pf-user-hdr-av" />` : ''}
+          ${String(curUser?.username || '').toLowerCase().replace(/\./g, '') === 'jeka7ro' ? `<img src="/avatar-jeka7ro.jpg" alt="@jeka7ro" class="pf-user-hdr-av" />` : ''}
           <div>
             <div class="intel-h1 pf-h1-with-etoro"><span>Portofoliu Real</span><img src="/logo?sym=ETORO" alt="eToro" class="pf-etoro-brand-ico" /><span>· @${esc(curUser?.username || 'cont')}</span></div>
             <div class="intel-sub">${esc(pf.broker || 'eToro')} · Actualizat ${esc(evalData.updatedTimeRo || '')}${etLastSyncStr ? ` · Sync eToro: ${esc(etLastSyncStr)}` : ''}</div>
@@ -3543,10 +3588,10 @@
             <span class="pf-status-dot ${hasCritSmart ? 'crit' : 'up'}"></span>
             <span>Alerte Smart (${smartSignals.length})</span>
           </button>
-          <button id="pfToggleEtoroCfgBtn" class="intel-chip-btn ${stateIntel.pfShowEtoroConfig ? 'active' : ''}" type="button" title="Settings → Integrations → eToro (100% READ-ONLY)">
+          ${curUser?.role === 'admin' ? `<button id="pfToggleEtoroCfgBtn" class="intel-chip-btn ${stateIntel.pfShowEtoroConfig ? 'active' : ''}" type="button" title="Settings → Integrations → eToro (100% READ-ONLY)">
             <span class="pf-status-dot ${etDotCls}"></span>
             <span>eToro API: ${esc(etConnState)}</span>
-          </button>
+          </button>` : ''}
           ${allRows.length ? `<button id="pfToggleCalcBtn" class="intel-chip-btn ${stateIntel.pfShowCalc ? 'active' : ''}" type="button" title="Calculator SL / TP">${ICO.calc}<span>Calculator</span></button>` : ''}
           <button id="pfToggleImportBtn" class="intel-chip-btn ${stateIntel.pfShowImporter || !allRows.length ? 'active' : ''}" type="button" title="Importă din Broker">${ICO.plus}<span>Import</span></button>
           <button id="pfAddAssetBtn" class="pf-ico-btn" type="button" title="Adaugă poziție nouă">${ICO.plus}</button>
@@ -4144,8 +4189,19 @@
       stateIntel.pfNotice = null;
       stateIntel.pfCalcSlInput = '';
       stateIntel.pfCalcTpInput = '';
+      stateIntel.pfCalcCashInput = '';
       try {
-        await fetch('/api/etoro/sync', { method: 'POST' });
+        const tok = bridge().getAuthToken?.() || localStorage.getItem('tp_auth_token_v1') || '';
+        const r = await fetch('/api/etoro/sync', {
+          method: 'POST',
+          headers: tok ? { Authorization: `Bearer ${tok}` } : {}
+        });
+        if (r.ok) {
+          const j = await r.json().catch(() => null);
+          if (j?.realPortfolio?.assets?.length) {
+            try { await bridge().saveRealPortfolio?.(j.realPortfolio); } catch (_) {}
+          }
+        }
       } catch (_) { }
       renderRealPortfolioView(true);
     });

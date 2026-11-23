@@ -249,14 +249,14 @@ button:active {
   overflow: visible;
 }
 
-/* iPadOS / iOS Standalone PWA: push #topbar cleanly below the OS status bar & multitasking pill */
-@media all and (display-mode: standalone) {
+/* iPadOS Standalone PWA (>= 821px: iPad Pro/Air & iPad mini Landscape) */
+@media (min-width: 821px) and (display-mode: standalone) {
   body {
     padding-top: max(36px, calc(env(safe-area-inset-top, 0px) + 14px)) !important;
   }
 }
 
-@media all and (display-mode: standalone) and (orientation: landscape) {
+@media (min-width: 821px) and (display-mode: standalone) and (orientation: landscape) {
   body {
     padding-top: max(42px, calc(env(safe-area-inset-top, 0px) + 18px)) !important;
   }
@@ -12297,4 +12297,550 @@ html.auth-locked-boot #authModal {
 
 .dw-pf-cell.r {
   text-align: right;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   APPLE HIG & LIQUID GLASS VISUAL UPGRADE (macOS Tahoe / iPadOS 26 / iOS)
+   Grounded in .agents/skills/apple-design/references/hig/liquid-glass.md
+   (Backup saved in styles.css.before-apple-hig.bak for instant 1-step revert)
+═══════════════════════════════════════════════════════════════════════════ */
+
+/* 1. Apple SF Pro Typography & Precision Tabular Numerals */
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Inter", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+.intel-h1,
+.pf-sym-title,
+.intel-kpi-val,
+#curLivePriceHero,
+.sec-live-price {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif;
+  letter-spacing: -0.02em;
+}
+
+.intel-kpi-val,
+.pf-cell-main,
+.pf-cell-sub,
+.sec-live-price,
+.sec-live-chg,
+#curLivePriceHero,
+.macro-tile-px,
+.wl-price,
+.wl-chg {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 2. Authentic Liquid Glass on Floating Functional Chrome (Dark + Light Theme Aware) */
+[data-theme="dark"] #topbar {
+  background: linear-gradient(180deg, rgba(22, 32, 52, 0.78) 0%, rgba(13, 20, 35, 0.84) 100%) !important;
+  backdrop-filter: blur(32px) saturate(185%) !important;
+  -webkit-backdrop-filter: blur(32px) saturate(185%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.13) !important;
+  border-radius: 20px !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.20),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.04),
+    0 12px 32px rgba(0, 0, 0, 0.44) !important;
+}
+
+[data-theme="light"] #topbar {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.86) 0%, rgba(244, 247, 252, 0.90) 100%) !important;
+  backdrop-filter: blur(32px) saturate(180%) !important;
+  -webkit-backdrop-filter: blur(32px) saturate(180%) !important;
+  border: 1px solid rgba(15, 23, 42, 0.11) !important;
+  border-radius: 20px !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 8px 24px rgba(15, 23, 42, 0.08) !important;
+}
+
+[data-theme="dark"] #intelNavRail,
+[data-theme="dark"] #rightRail {
+  background: linear-gradient(180deg, rgba(19, 28, 46, 0.76) 0%, rgba(11, 17, 30, 0.84) 100%) !important;
+  backdrop-filter: blur(28px) saturate(175%) !important;
+  -webkit-backdrop-filter: blur(28px) saturate(175%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.10) !important;
+  border-radius: 18px !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.15),
+    0 10px 28px rgba(0, 0, 0, 0.36) !important;
+}
+
+[data-theme="light"] #intelNavRail,
+[data-theme="light"] #rightRail {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.86) 0%, rgba(244, 247, 252, 0.92) 100%) !important;
+  backdrop-filter: blur(28px) saturate(175%) !important;
+  -webkit-backdrop-filter: blur(28px) saturate(175%) !important;
+  border: 1px solid rgba(15, 23, 42, 0.10) !important;
+  border-radius: 18px !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 6px 20px rgba(15, 23, 42, 0.07) !important;
+}
+
+[data-theme="dark"] .tv-menu,
+[data-theme="dark"] .tv-modal {
+  background: linear-gradient(180deg, rgba(22, 31, 50, 0.90) 0%, rgba(13, 19, 34, 0.94) 100%) !important;
+  backdrop-filter: blur(34px) saturate(190%) !important;
+  -webkit-backdrop-filter: blur(34px) saturate(190%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.15) !important;
+  border-radius: 18px !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 20px 48px rgba(0, 0, 0, 0.56) !important;
+}
+
+[data-theme="light"] .tv-menu,
+[data-theme="light"] .tv-modal {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.94) 0%, rgba(247, 249, 253, 0.96) 100%) !important;
+  backdrop-filter: blur(34px) saturate(185%) !important;
+  -webkit-backdrop-filter: blur(34px) saturate(185%) !important;
+  border: 1px solid rgba(15, 23, 42, 0.12) !important;
+  border-radius: 18px !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 18px 42px rgba(15, 23, 42, 0.14) !important;
+}
+
+/* 3. Apple Segmented Controls (Timeframes & Filter Strips) */
+[data-theme="dark"] .tf-group,
+[data-theme="dark"] .intel-seg {
+  background: rgba(255, 255, 255, 0.055) !important;
+  border: 1px solid rgba(255, 255, 255, 0.09) !important;
+  border-radius: 999px !important;
+  padding: 2px !important;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+
+[data-theme="light"] .tf-group,
+[data-theme="light"] .intel-seg {
+  background: rgba(15, 23, 42, 0.055) !important;
+  border: 1px solid rgba(15, 23, 42, 0.09) !important;
+  border-radius: 999px !important;
+  padding: 2px !important;
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.06);
+}
+
+.tf-btn,
+.intel-seg-btn {
+  border-radius: 999px !important;
+  transition: background 0.18s cubic-bezier(0.22, 1, 0.36, 1), color 0.15s ease, transform 0.12s ease, box-shadow 0.18s ease !important;
+}
+
+.tf-btn.active,
+.intel-seg-btn.active {
+  background: linear-gradient(180deg, #2896ff 0%, #0a84ff 100%) !important;
+  color: #ffffff !important;
+  border-color: transparent !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.34),
+    0 2px 10px rgba(10, 132, 255, 0.40) !important;
+}
+
+.tb-btn,
+.intel-chip-btn {
+  border-radius: 999px !important;
+  transition: background 0.16s ease, border-color 0.16s ease, transform 0.12s ease, box-shadow 0.16s ease !important;
+}
+
+[data-theme="dark"] .tb-btn,
+[data-theme="dark"] .intel-chip-btn {
+  border: 1px solid rgba(255, 255, 255, 0.09) !important;
+  background: rgba(255, 255, 255, 0.045);
+}
+
+[data-theme="dark"] .tb-btn:hover,
+[data-theme="dark"] .intel-chip-btn:hover {
+  background: rgba(255, 255, 255, 0.095) !important;
+  border-color: rgba(255, 255, 255, 0.18) !important;
+}
+
+[data-theme="light"] .tb-btn,
+[data-theme="light"] .intel-chip-btn {
+  border: 1px solid rgba(15, 23, 42, 0.10) !important;
+  background: rgba(15, 23, 42, 0.035);
+}
+
+[data-theme="light"] .tb-btn:hover,
+[data-theme="light"] .intel-chip-btn:hover {
+  background: rgba(15, 23, 42, 0.075) !important;
+  border-color: rgba(15, 23, 42, 0.18) !important;
+}
+
+[data-theme="dark"] .intel-chip-btn.active {
+  background: linear-gradient(180deg, rgba(10, 132, 255, 0.28) 0%, rgba(10, 132, 255, 0.18) 100%) !important;
+  border-color: rgba(56, 165, 255, 0.55) !important;
+  color: #e0f2fe !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 2px 10px rgba(10, 132, 255, 0.22);
+}
+
+[data-theme="light"] .intel-chip-btn.active {
+  background: linear-gradient(180deg, #2896ff 0%, #0a84ff 100%) !important;
+  border-color: transparent !important;
+  color: #ffffff !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.30), 0 2px 8px rgba(10, 132, 255, 0.32);
+}
+
+/* 4. Sidebar Navigation Active Glow (Apple macOS Sidebar Style) */
+#intelNavRail .inav-btn {
+  border-radius: 12px !important;
+  transition: background 0.16s ease, color 0.16s ease, transform 0.12s ease;
+}
+
+[data-theme="dark"] #intelNavRail .inav-btn.active {
+  background: linear-gradient(180deg, rgba(10, 132, 255, 0.28) 0%, rgba(10, 132, 255, 0.16) 100%) !important;
+  border: 1px solid rgba(64, 156, 255, 0.42) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 4px 12px rgba(10, 132, 255, 0.22) !important;
+}
+
+[data-theme="light"] #intelNavRail .inav-btn.active {
+  background: linear-gradient(180deg, rgba(10, 132, 255, 0.16) 0%, rgba(10, 132, 255, 0.10) 100%) !important;
+  border: 1px solid rgba(10, 132, 255, 0.30) !important;
+  color: #0066cc !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8), 0 2px 8px rgba(10, 132, 255, 0.12) !important;
+}
+
+/* 5. Elevated Content Layer: Clean Crisp Cards, KPIs, Chart Panes & Watchlist */
+.chart-pane {
+  border-radius: 14px !important;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+[data-theme="dark"] .chart-pane {
+  border: 1px solid rgba(255, 255, 255, 0.085) !important;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.26);
+}
+
+[data-theme="light"] .chart-pane {
+  border: 1px solid rgba(15, 23, 42, 0.11) !important;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+}
+
+#chartsGrid:not(.layout-1) .chart-pane.focused-pane {
+  border-color: rgba(10, 132, 255, 0.68) !important;
+  box-shadow:
+    0 0 0 1px rgba(10, 132, 255, 0.35),
+    0 10px 28px rgba(10, 132, 255, 0.16) !important;
+}
+
+[data-theme="dark"] .sec-pane-bar,
+[data-theme="dark"] #chartsGrid:not(.layout-1) #tvLegendBox {
+  background: linear-gradient(180deg, rgba(21, 30, 48, 0.94) 0%, rgba(14, 21, 36, 0.96) 100%) !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
+}
+
+[data-theme="light"] .sec-pane-bar,
+[data-theme="light"] #chartsGrid:not(.layout-1) #tvLegendBox {
+  background: linear-gradient(180deg, #ffffff 0%, #f4f7fb 100%) !important;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.09) !important;
+}
+
+[data-theme="dark"] .pane-etoro-strip {
+  background: linear-gradient(90deg, rgba(19, 198, 54, 0.09) 0%, rgba(11, 18, 32, 0.96) 36%) !important;
+  border-bottom: 1px solid rgba(19, 198, 54, 0.24) !important;
+}
+
+[data-theme="light"] .pane-etoro-strip {
+  background: linear-gradient(90deg, rgba(19, 198, 54, 0.10) 0%, #f8fafc 42%) !important;
+  border-bottom: 1px solid rgba(19, 198, 54, 0.26) !important;
+  color: #334155 !important;
+}
+
+[data-theme="light"] .pane-etoro-strip .pes-item {
+  color: #475569 !important;
+}
+
+[data-theme="light"] .pane-etoro-strip .pes-item b {
+  color: #0f172a !important;
+}
+
+[data-theme="light"] .pane-etoro-strip .pes-val-pill {
+  background: rgba(10, 132, 255, 0.10) !important;
+  border-color: rgba(10, 132, 255, 0.28) !important;
+  color: #0369a1 !important;
+}
+
+[data-theme="light"] .pane-etoro-strip .pes-val-pill b {
+  color: #0f172a !important;
+}
+
+.intel-card,
+.pf-etoro-board,
+.radar-table-wrap,
+#rightPanel,
+#bottomDock {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-radius: 16px !important;
+}
+
+[data-theme="dark"] .intel-card,
+[data-theme="dark"] .pf-etoro-board,
+[data-theme="dark"] .radar-table-wrap,
+[data-theme="dark"] #rightPanel,
+[data-theme="dark"] #bottomDock {
+  background: linear-gradient(180deg, rgba(20, 29, 46, 0.94) 0%, rgba(13, 19, 32, 0.97) 100%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.085) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 8px 24px rgba(0, 0, 0, 0.26) !important;
+}
+
+[data-theme="light"] .intel-card,
+[data-theme="light"] .pf-etoro-board,
+[data-theme="light"] .radar-table-wrap,
+[data-theme="light"] #rightPanel,
+[data-theme="light"] #bottomDock {
+  background: #ffffff !important;
+  border: 1px solid rgba(15, 23, 42, 0.10) !important;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.05) !important;
+}
+
+.intel-kpi-card,
+.macro-tile {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-radius: 14px !important;
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.16s ease, background 0.16s ease;
+}
+
+[data-theme="dark"] .intel-kpi-card,
+[data-theme="dark"] .macro-tile {
+  background: linear-gradient(180deg, rgba(27, 38, 60, 0.72) 0%, rgba(17, 25, 42, 0.84) 100%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.09) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 4px 14px rgba(0, 0, 0, 0.18) !important;
+}
+
+[data-theme="light"] .intel-kpi-card,
+[data-theme="light"] .macro-tile {
+  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%) !important;
+  border: 1px solid rgba(15, 23, 42, 0.10) !important;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.05) !important;
+}
+
+.intel-kpi-card:hover,
+.macro-tile:hover {
+  transform: translateY(-1px);
+}
+
+.intel-kpi-lbl {
+  font-size: 10px !important;
+  font-weight: 700 !important;
+  text-transform: uppercase;
+  letter-spacing: 0.055em;
+}
+
+.intel-kpi-val {
+  font-size: 18px !important;
+  font-weight: 800 !important;
+  letter-spacing: -0.025em;
+}
+
+[data-theme="dark"] .pf-etoro-row:hover,
+[data-theme="dark"] .wl-row:hover,
+[data-theme="dark"] .intel-table tbody tr:hover {
+  background: rgba(255, 255, 255, 0.045) !important;
+}
+
+[data-theme="light"] .pf-etoro-row:hover,
+[data-theme="light"] .wl-row:hover,
+[data-theme="light"] .intel-table tbody tr:hover {
+  background: rgba(15, 23, 42, 0.035) !important;
+}
+
+/* 6. Apple HIG Borderless Table Row Icon Actions & macOS Hairline Scrollbars */
+.intel-icon-actions {
+  gap: 2px !important;
+}
+
+.intel-icon-btn,
+.pf-ico-btn {
+  background: transparent !important;
+  border: 1px solid transparent !important;
+  box-shadow: none !important;
+  border-radius: 9px !important;
+  color: var(--text-muted);
+  transition: background 0.14s ease, color 0.14s ease, transform 0.1s ease !important;
+}
+
+[data-theme="light"] .intel-icon-btn:hover,
+[data-theme="light"] .pf-ico-btn:hover {
+  background: rgba(15, 23, 42, 0.07) !important;
+  color: #0f172a !important;
+}
+
+[data-theme="dark"] .intel-icon-btn:hover,
+[data-theme="dark"] .pf-ico-btn:hover {
+  background: rgba(255, 255, 255, 0.09) !important;
+  color: #ffffff !important;
+}
+
+.intel-icon-btn[data-picksym]:hover {
+  background: rgba(10, 132, 255, 0.12) !important;
+  color: #0a84ff !important;
+}
+
+.intel-icon-btn.active {
+  background: rgba(10, 132, 255, 0.14) !important;
+  color: #0a84ff !important;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+}
+
+/* 6b. Apple HIG SF Symbols Styling for TG & Copilot in Topbar (Icon-Only Circular Controls) */
+.sr-only {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+}
+
+.tv-ico.sf-fill,
+svg.sf-fill {
+  fill: currentColor !important;
+  stroke: none !important;
+}
+.tv-ico.sf-fill {
+  width: 15px;
+  height: 15px;
+}
+
+#tgQuickToggleBtn.icon-only,
+#aiCopilotTopBtn.icon-only {
+  width: 30px !important;
+  min-width: 30px !important;
+  height: 30px !important;
+  padding: 0 !important;
+  border-radius: 999px !important;
+  justify-content: center !important;
+  gap: 0 !important;
+}
+
+/* TG ON: Restraint on Glass — neutral glass pill, crisp Apple Green paperplane.fill icon only */
+[data-theme="light"] #tgQuickToggleBtn.is-on {
+  background: rgba(15, 23, 42, 0.04) !important;
+  border-color: rgba(15, 23, 42, 0.11) !important;
+  color: #0f172a !important;
+  font-weight: 600;
+}
+
+[data-theme="dark"] #tgQuickToggleBtn.is-on {
+  background: rgba(255, 255, 255, 0.055) !important;
+  border-color: rgba(255, 255, 255, 0.11) !important;
+  color: #f1f5f9 !important;
+  font-weight: 600;
+}
+
+#tgQuickToggleBtn.is-on svg {
+  color: #30d158 !important;
+}
+
+#tgQuickToggleBtn:not(.is-on) {
+  opacity: 0.6;
+}
+
+/* Copilot: Single Prominent Primary Action Pill (Apple System Blue fill + white SF sparkles) */
+#aiCopilotTopBtn.accent-copilot {
+  background: linear-gradient(180deg, #2896ff 0%, #0a84ff 100%) !important;
+  border: 1px solid transparent !important;
+  color: #ffffff !important;
+  font-weight: 600;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.34),
+    0 2px 10px rgba(10, 132, 255, 0.36) !important;
+}
+
+#aiCopilotTopBtn.accent-copilot:hover {
+  background: linear-gradient(180deg, #3ba0ff 0%, #1a8eff 100%) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.40),
+    0 4px 14px rgba(10, 132, 255, 0.45) !important;
+}
+
+#aiCopilotTopBtn.accent-copilot svg {
+  color: #ffffff !important;
+}
+
+/* 7. Crisp Apple Focus Rings & Tactile Tap Feedback */
+button:focus-visible,
+select:focus-visible,
+input:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid rgba(10, 132, 255, 0.88);
+  outline-offset: 1px;
+}
+
+button,
+.intel-chip-btn,
+.tb-btn,
+.tf-btn,
+.inav-btn {
+  -webkit-tap-highlight-color: transparent;
+}
+
+.tb-btn:active,
+.intel-chip-btn:active,
+.tf-btn:active,
+.inav-btn:active {
+  transform: scale(0.96);
+}
+
+/* 7. iPadOS / iOS Touch Ergonomics & Full 4-Edge Standalone Safe Areas */
+@media (pointer: coarse) {
+  .tb-btn,
+  .tf-btn,
+  .intel-chip-btn {
+    min-height: 32px;
+  }
+
+  .inav-btn {
+    min-height: 44px;
+  }
+}
+
+@media (min-width: 821px) and (display-mode: standalone) {
+  body {
+    padding-bottom: max(8px, env(safe-area-inset-bottom, 0px)) !important;
+    padding-left: max(8px, env(safe-area-inset-left, 0px)) !important;
+    padding-right: max(8px, env(safe-area-inset-right, 0px)) !important;
+  }
+}
+
+/* 8. Apple Accessibility States (Reduce Transparency, Increase Contrast, Reduce Motion) */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  #topbar,
+  #intelNavRail,
+  #rightRail,
+  .tv-menu,
+  .tv-modal,
+  .sec-pane-bar {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background: #0d1322 !important;
+    border-color: rgba(255, 255, 255, 0.24) !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

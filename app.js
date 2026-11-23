@@ -114,29 +114,19 @@
   }
 
   const DEFAULT_WATCHLIST = [
-    { sym: 'NQ=F', name: 'NASDAQ 100 Live (US100)' },
-    { sym: 'ES=F', name: 'S&P 500 Live (US500)' },
-    { sym: 'BTC-USD', name: 'Bitcoin USD' },
-    { sym: 'EGLD-USD', name: 'MultiversX (EGLD)' },
-    { sym: 'ETH-USD', name: 'Ethereum USD' },
-    { sym: 'TSLA', name: 'Tesla, Inc.' },
-    { sym: 'APPS', name: 'Digital Turbine, Inc.' },
-    { sym: 'ONDS', name: 'Ondas Inc.' },
+    { sym: 'SPY', name: 'SPDR S&P 500 ETF Trust' },
+    { sym: 'QQQ', name: 'Invesco QQQ Trust ETF' },
+    { sym: 'NQ=F', name: 'NASDAQ 100 Futures' },
+    { sym: 'ES=F', name: 'S&P 500 E-Mini Futures' },
     { sym: 'NVDA', name: 'NVIDIA Corporation' },
-    { sym: 'LULU', name: 'Lululemon Athletica' },
-    { sym: 'GME', name: 'GameStop Corp.' },
-    { sym: 'MSFT', name: 'Microsoft Corp.' },
-    { sym: 'ORCL', name: 'Oracle Corporation' },
     { sym: 'AAPL', name: 'Apple Inc.' },
-    { sym: 'EURUSD=X', name: 'EUR / USD' },
-    { sym: 'CL=F', name: 'Crude Oil WTI' },
+    { sym: 'MSFT', name: 'Microsoft Corporation' },
+    { sym: 'TSLA', name: 'Tesla, Inc.' },
+    { sym: 'BTC-USD', name: 'Bitcoin / USD' },
+    { sym: 'ETH-USD', name: 'Ethereum / USD' },
     { sym: 'GC=F', name: 'Gold Futures' },
-    { sym: 'NIO', name: 'NIO Inc.' },
-    { sym: 'PYPL', name: 'PayPal Holdings, Inc.' },
-    { sym: 'TRX-USD', name: 'TRON USD' },
-    { sym: 'SPY', name: 'SPDR S&P 500 ETF' },
-    { sym: 'QQQ', name: 'Invesco QQQ ETF' },
-    { sym: 'TLT', name: 'iShares 20+ Yr Treasury Bond ETF' }
+    { sym: 'CL=F', name: 'Crude Oil WTI' },
+    { sym: 'EURUSD=X', name: 'EUR / USD Spot' }
   ];
 
   const SCREENER_UNIVERSE = [
@@ -2508,9 +2498,10 @@
     const showPx = showPriceAlways || !sameAsHero;
     const extraCls = el.id?.startsWith('secExtBadge') ? ' sec-ext-pill' : '';
     el.className = `ext-sess-pill tabular ${extMeta.cls}${extraCls}`;
-    el.innerHTML = showPx
-      ? `${extMeta.ico}<span>${extMeta.short} ${fmt(extPrice)}</span>`
-      : `${extMeta.ico}<span>${extMeta.short}</span>`;
+    const isOvn = extMeta.cls === "ovn";
+    el.innerHTML = isOvn
+      ? (showPx ? `${extMeta.ico}<span>${fmt(extPrice)}</span>` : `${extMeta.ico}`)
+      : (showPx ? `${extMeta.ico}<span>${extMeta.short} ${fmt(extPrice)}</span>` : `${extMeta.ico}<span>${extMeta.short}</span>`);
     el.title = `${extMeta.title}: ${fmt(extPrice)}${chgTxt || pctTxt ? ` (${[chgTxt, pctTxt].filter(Boolean).join(' / ')})` : ''}`;
     el.style.display = 'inline-flex';
   }
@@ -4998,7 +4989,6 @@
               <div style="min-width:0;flex:1;">
                 <div style="display:flex;align-items:center;gap:4px;">
                   <span style="font-weight:700;color:var(--text-bright);font-size:11.5px;">${w.sym}</span>
-                  ${(authState.user && w.source === 'personal') ? '<span class="wl-src-badge" title="Simbol personal al contului">P</span>' : ''}
                   <span id="wlsess_${sid}" class="wl-sess-ico ${sessCls}" style="display:none;" title="${sessTitle}"></span>
                 </div>
                 <div id="wln_${sid}" style="font-size:9.5px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${dispName}</div>
@@ -9932,7 +9922,7 @@
         : 'Autentificare · Conectează-te cu username/email și parolă sau Google (Gmail)';
     }
     if (av) {
-      if (u && String(u.username || '').toLowerCase() === 'jeka7ro') {
+      if (u && String(u.username || '').toLowerCase().replace(/\./g, '') === 'jeka7ro') {
         av.innerHTML = `<img src="/avatar-jeka7ro.jpg" alt="@jeka7ro" class="auth-avatar-img" />`;
       } else {
         av.textContent = u ? String(u.username || 'U').charAt(0).toUpperCase() : 'G';
@@ -9963,7 +9953,7 @@
       const uName = document.getElementById('authUserName');
       const uMail = document.getElementById('authUserEmail');
       if (uAv) {
-        if (String(u.username || '').toLowerCase() === 'jeka7ro') {
+        if (String(u.username || '').toLowerCase().replace(/\./g, '') === 'jeka7ro') {
           uAv.innerHTML = `<img src="/avatar-jeka7ro.jpg" alt="@jeka7ro" class="auth-avatar-img" />`;
         } else {
           uAv.textContent = String(u.username || 'U').charAt(0).toUpperCase();

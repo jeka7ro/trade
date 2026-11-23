@@ -401,8 +401,11 @@ function createEtoroSyncService({ onPortfolioSynced = null, fetchImpl = global.f
     const credit = Number(cp.credit ?? pnlPortfolio.credit ?? portfolioRaw?.credit ?? pnlRaw?.credit ?? 0);
     const bonusCredit = Number(cp.bonusCredit ?? pnlPortfolio.bonusCredit ?? 0);
     const totalInvested = normalizedPositions.reduce((s, p) => s + p.investedAmount, 0);
-    const totalUnrealizedPnl = normalizedPositions.reduce((s, p) => s + p.pnlUsd, 0);
-    const totalPositionsValue = normalizedPositions.reduce((s, p) => s + p.currentValue, 0);
+    const rawTotalPnl = pnlPortfolio.unrealizedPnL ?? pnlRaw?.unrealizedPnL;
+    const totalUnrealizedPnl = (rawTotalPnl != null && Number.isFinite(Number(rawTotalPnl)))
+      ? Number(rawTotalPnl)
+      : normalizedPositions.reduce((s, p) => s + p.pnlUsd, 0);
+    const totalPositionsValue = Number((totalInvested + totalUnrealizedPnl).toFixed(2));
     const totalExposure = normalizedPositions.reduce((s, p) => s + p.exposure, 0);
     const pendingOrders = rawOrders.map((o, idx) => ({
       orderId: String(o.orderId ?? o.OrderID ?? o.id ?? `ord_${idx}`),
@@ -416,7 +419,7 @@ function createEtoroSyncService({ onPortfolioSynced = null, fetchImpl = global.f
       createdAt: o.openDateTime || o.dateTime || ''
     }));
     const frozenCash = pendingOrders.reduce((s, o) => s + (o.amount || 0), 0);
-    const availableCash = Math.max(0, Number((credit - frozenCash).toFixed(2)));
+    const availableCash = Math.max(0, Number((credit + bonusCredit - frozenCash).toFixed(2)));
     const totalAccountValue = Number((availableCash + frozenCash + totalPositionsValue).toFixed(2));
 
     return {
@@ -738,21 +741,20 @@ function createEtoroSyncService({ onPortfolioSynced = null, fetchImpl = global.f
       });
     }
 
-    const walletCashExtra = existingPortfolio?.walletCashExtra != null
-      ? Number(existingPortfolio.walletCashExtra)
-      : 28.45;
-    const baseApiCash = snapshot?.availableCash ?? 0;
-    const totalAvailableCash = Number((baseApiCash + walletCashExtra).toFixed(2));
+    const baseApiCash = Number((snapshot?.availableCash ?? 0).toFixed(2));
     const totalPositionsVal = nextAssets.reduce((s, a) => s + a.brokerNetValue, 0);
+    const exactEquity = snapshot?.totalAccountValue != null && Number.isFinite(Number(snapshot.totalAccountValue))
+      ? Number(snapshot.totalAccountValue)
+      : Number((baseApiCash + totalPositionsVal).toFixed(2));
 
     return {
       ...(existingPortfolio || {}),
       broker: 'eToro (API Read-Only)',
       currency: 'USD',
       tradingCash: baseApiCash,
-      walletCashExtra,
-      cashAvailable: totalAvailableCash,
-      accountEquity: Number((totalAvailableCash + totalPositionsVal).toFixed(2)),
+      walletCashExtra: 0,
+      cashAvailable: baseApiCash,
+      accountEquity: exactEquity,
       etoroLastSyncAt: Date.now(),
       updatedAt: Date.now(),
       assets: nextAssets

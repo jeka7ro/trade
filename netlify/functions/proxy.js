@@ -138,6 +138,27 @@ exports.handler = async (event) => {
       if (!authGate?.body?.authenticated || !authGate?.body?.user) {
         return { statusCode: 401, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json; charset=utf-8' }, body: JSON.stringify({ ok: false, error: 'Autentificare necesară pentru eToro API.' }) };
       }
+      if (authGate.body.user.role !== 'admin') {
+        if (evPath.endsWith('/status') && event.httpMethod === 'GET') {
+          return {
+            statusCode: 200,
+            headers: { ...CORS_HEADERS, 'Content-Type': 'application/json; charset=utf-8' },
+            body: JSON.stringify({
+              ok: true,
+              securityMode: 'STRICT_READ_ONLY',
+              credentials: { configured: false, maskedApiKey: '', maskedUserKey: '' },
+              account: { status: 'Disconnected', enabled: false, lastSyncAt: null, lastError: null },
+              latestSnapshot: null,
+              latestPositions: [],
+              openPositionsCount: 0,
+              recentHistory: [],
+              recentLogs: [],
+              notifications: []
+            })
+          };
+        }
+        return { statusCode: 403, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json; charset=utf-8' }, body: JSON.stringify({ ok: false, error: 'Integrarea eToro este izolată strict pe contul administratorului.' }) };
+      }
       const bodyObj = event.body ? JSON.parse(event.body) : {};
       if (evPath.endsWith('/status') && event.httpMethod === 'GET') {
         let st = serverlessEtoroService.getStatus('default');
@@ -242,13 +263,20 @@ exports.handler = async (event) => {
         let pf = bodyObj?.realPortfolio || bodyObj?.portfolio || bodyObj || {};
         if (!pf || !Array.isArray(pf.assets) || pf.assets.length === 0) {
           try {
-            const syncRes = await serverlessEtoroService.syncNow('default');
-            if (syncRes?.positionsCount > 0) {
-              pf = syncRes.realPortfolio || serverlessEtoroService.buildRealPortfolioFromEtoro({
-                existingPortfolio: pf,
-                snapshot: syncRes.snapshot,
-                positions: syncRes.positions || serverlessEtoroService.getStatus('default').latestPositions || []
-              });
+            const authEval = await handleAuthApiRequest({
+              method: 'GET',
+              pathname: '/api/auth/me',
+              headers: event.headers || {}
+            });
+            if (authEval?.body?.authenticated && authEval?.body?.user?.role === 'admin') {
+              const syncRes = await serverlessEtoroService.syncNow('default');
+              if (syncRes?.positionsCount > 0) {
+                pf = syncRes.realPortfolio || serverlessEtoroService.buildRealPortfolioFromEtoro({
+                  existingPortfolio: pf,
+                  snapshot: syncRes.snapshot,
+                  positions: syncRes.positions || serverlessEtoroService.getStatus('default').latestPositions || []
+                });
+              }
             }
           } catch (_) {}
         }
