@@ -194,7 +194,7 @@ async function loadDb() {
   if (useNetlifyBlobsStorage()) {
     try {
       const store = netlifyBlobs.getStore(BLOBS_STORE_NAME);
-      const data = await store.get(BLOBS_KEY, { type: 'json' });
+      const data = await store.get(BLOBS_KEY, { type: 'json', consistency: 'strong' });
       const norm = normalizeDbShape(data);
       memoryDbCache = norm;
       return norm;
@@ -286,6 +286,7 @@ function signAuthToken(user, secret) {
     uid: user.id,
     un: user.username,
     em: user.email,
+    role: user.role === 'admin' ? 'admin' : 'user',
     iat: Date.now(),
     exp: Date.now() + TOKEN_TTL_MS
   }, secret);
@@ -900,7 +901,30 @@ async function handleAuthApiRequest({ method, pathname, headers = {}, body = {},
   if (pathname.endsWith('/api/auth/me') && m === 'GET') {
     const token = extractBearerToken(headers);
     const decoded = token ? verifyAuthToken(token, db.secret) : null;
-    const user = decoded ? db.users.find(u => u.id === decoded.uid) : null;
+    let user = decoded ? db.users.find(u => u.id === decoded.uid) : null;
+    if (!user && decoded && decoded.uid && (decoded.un || decoded.em)) {
+      const now = Date.now();
+      const un = String(decoded.un || String(decoded.em || '').split('@')[0] || 'user').trim();
+      const em = String(decoded.em || '').trim().toLowerCase();
+      user = {
+        id: String(decoded.uid),
+        username: un,
+        usernameLower: un.toLowerCase(),
+        email: em,
+        emailLower: em,
+        passwordHash: '',
+        authProvider: 'google',
+        googleSub: '',
+        role: decoded.role === 'admin' ? 'admin' : 'user',
+        blocked: false,
+        blockedReason: '',
+        createdAt: now,
+        lastLoginAt: now,
+        personal: createEmptyPersonalState()
+      };
+      db.users.push(user);
+      try { await saveDb(db); } catch (_) {}
+    }
     if (!user) {
       return {
         status: 200,

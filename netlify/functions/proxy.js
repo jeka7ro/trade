@@ -61,6 +61,13 @@ function rangeToPeriod1(rangeStr, intervalStr) {
 }
 
 exports.handler = async (event) => {
+  try {
+    const blobs = require('@netlify/blobs');
+    if (typeof blobs.connectLambda === 'function') {
+      blobs.connectLambda(event);
+    }
+  } catch (_) {}
+
   if (event.httpMethod === 'OPTIONS') {
     return { statusCode: 200, headers: CORS_HEADERS, body: '' };
   }
@@ -94,7 +101,7 @@ exports.handler = async (event) => {
         body: ''
       };
     }
-    if (out.body && (evPath.endsWith('/api/auth/me') || evPath.endsWith('/api/auth/portfolio')) && out.body.user?.usernameLower !== 'guest') {
+    if (out.body && (evPath.endsWith('/api/auth/me') || evPath.endsWith('/api/auth/portfolio')) && out.body.user?.role === 'admin') {
       const curPf = out.body.realPortfolio || out.body.personalState?.realPortfolio || out.body.mergedState?.realPortfolio;
       if (!curPf || !Array.isArray(curPf.assets) || curPf.assets.length === 0) {
         try {
