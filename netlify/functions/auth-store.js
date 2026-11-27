@@ -199,7 +199,9 @@ async function loadDb() {
       memoryDbCache = norm;
       return norm;
     } catch (_) {
-      return normalizeDbShape(memoryDbCache);
+      const fallback = normalizeDbShape(memoryDbCache);
+      if (!memoryDbCache) fallback._readFailed = true;
+      return fallback;
     }
   }
   try {
@@ -217,6 +219,7 @@ async function loadDb() {
 }
 
 async function saveDb(db) {
+  if (db && db._readFailed) return;
   const clean = normalizeDbShape(db);
   memoryDbCache = clean;
   if (useNetlifyBlobsStorage()) {
@@ -229,7 +232,7 @@ async function saveDb(db) {
     }
   }
   try {
-    const tmp = `${LOCAL_USERS_FILE}.tmp.${process.pid}`;
+    const tmp = `${LOCAL_USERS_FILE}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 6)}`;
     fs.writeFileSync(tmp, JSON.stringify(clean, null, 2), 'utf8');
     fs.renameSync(tmp, LOCAL_USERS_FILE);
   } catch (_) {}
@@ -422,6 +425,7 @@ function normalizePortfolioAsset(raw, idx = 0) {
     isCfd: raw.isCfd !== undefined ? !!raw.isCfd : lots.some(l => l.isCfd),
     is24_5: raw.is24_5 !== undefined ? !!raw.is24_5 : (lots.some(l => l.is24_5) || /24-5/i.test(brokerSym)),
     is24_7: raw.is24_7 !== undefined ? !!raw.is24_7 : /24-7/i.test(brokerSym),
+    source: raw.source ? String(raw.source).trim().slice(0, 32) : '',
     notes: String(raw.notes || '').trim().slice(0, 400),
     lots
   };
@@ -436,8 +440,10 @@ function normalizeRealPortfolio(raw) {
   return {
     broker: String(raw.broker || 'eToro').trim().slice(0, 40) || 'eToro',
     currency: String(raw.currency || 'USD').trim().toUpperCase().slice(0, 8) || 'USD',
+    tradingCash: finiteOrNull(raw.tradingCash, 0),
     cashAvailable: finiteOrNull(raw.cashAvailable, 0),
     accountEquity: finiteOrNull(raw.accountEquity, 0),
+    etoroLastSyncAt: Number(raw.etoroLastSyncAt) || 0,
     notes: String(raw.notes || '').trim().slice(0, 1000),
     assets,
     updatedAt: Number(raw.updatedAt) || Date.now()
@@ -915,7 +921,7 @@ async function handleAuthApiRequest({ method, pathname, headers = {}, body = {},
         passwordHash: '',
         authProvider: 'google',
         googleSub: '',
-        role: decoded.role === 'admin' ? 'admin' : 'user',
+        role: decoded.uid === 'u_2ca3af07dd12aae7' ? 'admin' : 'user',
         blocked: false,
         blockedReason: '',
         createdAt: now,

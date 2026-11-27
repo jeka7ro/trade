@@ -3450,31 +3450,122 @@ function createIntelEngine(deps) {
     const sessionCtx = getMarketSessionContext();
 
     // Detect intents across all 5 Cockpit Zones (01 Market · 02 Early Radar · 03 Momentum · 04 Intel · 05 Execuție)
+    const wantsDirection = /cre[șs]t|crets|scad|trend|direc[țt]ie|urc[aă]|coboar|pic[aă]|long|short|merit[aă]|cump[aă]r|v[aâ]nd|deci|concluzi|verdict|bull|bear|ce\s*fac/i.test(low);
     const wantsRadar = /g[aă]se|small\s*cap|înainte|inainte|volum\s*exploziv|breakout|scan|oportunit|azi pe pia|early|radar/i.test(low);
-    const wantsMacro = /pia[țt][aă]|macro|nasdaq|s&p|vix|sector|rotatie|rotație|regim/i.test(low);
+    const wantsMacro = /pia[țt][aă]|macro|vix|sector|rotatie|rotație|regim/i.test(low);
     const wantsCockpit = /cockpit|halt|luld|gainer|squeeze|5 pillars|low float|running up/i.test(low);
     const wantsOrderFlow = /order\s*flow|bid|ask|spread|vpvr|poc|vah|val|delta|cvd|lichiditate/i.test(low);
     const wantsPlan = /plan|entry|\bsl\b|\btp\b|intrare|setup|strateg|buy|sell/i.test(low);
     const wantsActiveFocus = /simbol(?:ul)?\s*activ|de\s+ce\s+se\s+mi[șs]c|stiri|știri|dilut|diluți|\bsec\b|opțiun|optiun|squeeze|riscuri/i.test(low);
 
     const { syms: resolvedSyms, primarySym: detectedSym, mentionedInQuery } = await resolveCopilotSymbols(cleanQ, targetSym, watchlist);
-    const includeRadar = wantsRadar || (!mentionedInQuery && !wantsMacro && !wantsCockpit && !wantsOrderFlow && !wantsActiveFocus && !wantsPlan);
+    const includeRadar = wantsRadar || (!wantsDirection && !mentionedInQuery && !wantsMacro && !wantsCockpit && !wantsOrderFlow && !wantsActiveFocus && !wantsPlan);
 
     const [symBundles, radar, overview, cockpit] = await Promise.all([
       Promise.all(resolvedSyms.map(async (s) => {
         const [deep, orderFlow, aiIdea] = await Promise.all([
-          fetchSymbolDeepIntel(s, tf),
+          fetchSymbolDeepIntel(s, tf).catch(() => null),
           fetchOrderFlowIntel(s, '5m').catch(() => null),
-          (wantsPlan && generateSingleAITradeIdeaServer) ? generateSingleAITradeIdeaServer(s, tf).catch(() => null) : Promise.resolve(null)
+          ((wantsPlan || wantsDirection) && generateSingleAITradeIdeaServer) ? generateSingleAITradeIdeaServer(s, tf).catch(() => null) : Promise.resolve(null)
         ]);
         return { sym: s, deep, orderFlow, aiIdea };
       })),
-      includeRadar ? computeEarlyRadar({ mode: /small/.test(low) ? 'smallcap' : 'prebreakout', customSyms: watchlist }) : Promise.resolve(null),
-      wantsMacro || includeRadar ? fetchMarketOverview(false) : Promise.resolve(null),
-      wantsCockpit ? fetchScannerCockpit(watchlist, false) : Promise.resolve(null)
+      includeRadar ? computeEarlyRadar({ mode: /small/.test(low) ? 'smallcap' : 'prebreakout', customSyms: watchlist }).catch(() => null) : Promise.resolve(null),
+      (wantsMacro || includeRadar || wantsDirection) ? fetchMarketOverview(false).catch(() => null) : Promise.resolve(null),
+      wantsCockpit ? fetchScannerCockpit(watchlist, false).catch(() => null) : Promise.resolve(null)
     ]);
 
     const sections = [];
+
+    // Direct, plain-Romanian Verdict right at the top for every symbol / directional question
+    for (const bundle of symBundles) {
+      const d = bundle.deep || {};
+      const ofl = bundle.orderFlow || {};
+      const px = safeNum(d.quote?.price, 0);
+      const chg = safeNum(d.quote?.chgPct, 0);
+      const vwap = safeNum(d.flow5m?.vwap, safeNum(ofl.vwap, 0));
+      const buyPct = safeNum(d.flow5m?.buyRatioPct ?? d.flow5m?.buyPressurePct, 50);
+      const rvol5 = safeNum(d.flow5m?.volAccel5m, 1);
+      const poc = safeNum(ofl.volumeProfile?.poc, 0);
+      const val = safeNum(ofl.volumeProfile?.val, 0);
+      const vah = safeNum(ofl.volumeProfile?.vah, 0);
+      const imb = String(ofl.l1Quote?.imbalanceSide || '');
+      const macroScore = safeNum(overview?.regime?.score, 50);
+      const vixObj = (overview?.macro || overview?.indices || []).find(x => String(x.sym || '').includes('VIX'));
+      const vix = safeNum(vixObj?.price, 0);
+
+      let score = 0;
+      const reasons = [];
+      if (chg <= -1.2) { score -= 32; reasons.push(`scade puternic azi (${chg.toFixed(2)}%)`); }
+      else if (chg <= -0.3) { score -= 16; reasons.push(`e pe minus azi (${chg.toFixed(2)}%)`); }
+      else if (chg >= 1.2) { score += 32; reasons.push(`urcă puternic azi (+${chg.toFixed(2)}%)`); }
+      else if (chg >= 0.3) { score += 16; reasons.push(`e pe plus azi (+${chg.toFixed(2)}%)`); }
+
+      if (px > 0 && vwap > 0) {
+        if (px < vwap * 0.998) { score -= 24; reasons.push(`prețul (${px.toFixed(2)}) e sub VWAP (${vwap.toFixed(2)})`); }
+        else if (px > vwap * 1.002) { score += 24; reasons.push(`prețul (${px.toFixed(2)}) e peste VWAP (${vwap.toFixed(2)})`); }
+      }
+      if (buyPct <= 44) { score -= 14; reasons.push(`presiune de vânzare pe 5m (${buyPct}% cumpărători)`); }
+      else if (buyPct >= 56) { score += 14; reasons.push(`presiune de cumpărare pe 5m (${buyPct}% cumpărători)`); }
+
+      if (/ask|vânz/i.test(imb)) { score -= 12; reasons.push('vânzătorii domină în Order Book'); }
+      else if (/bid|cump/i.test(imb)) { score += 12; reasons.push('cumpărătorii domină în Order Book'); }
+
+      if (macroScore <= 38) { score -= 12; reasons.push(`piața SUA e defensivă (Risk-Off${vix ? `, VIX ${vix.toFixed(1)}` : ''})`); }
+      else if (macroScore >= 62) { score += 12; reasons.push(`piața SUA susține creșterea (Risk-On)`); }
+
+      const absS = Math.min(92, Math.max(52, Math.round(50 + Math.abs(score) * 0.52)));
+      const verdictLbl = score <= -18
+        ? `SCADE (Trend Bearish · încredere ${absS}%)`
+        : (score >= 18
+          ? `CREȘTE (Trend Bullish · încredere ${absS}%)`
+          : `LATERAL / NEHOTĂRÂT (Așteaptă confirmare)`);
+
+      const supPx = val > 0 ? val : (px > 0 ? px * 0.992 : 0);
+      const resPx = vwap > px && vwap > 0 ? vwap : (vah > 0 ? vah : (px > 0 ? px * 1.008 : 0));
+      const actionLine = score <= -18
+        ? `Concluzie: acum domină scăderea — nu cumpăra contra trendului. Dacă pierde suportul ${supPx ? supPx.toFixed(2) : 'intraday'}, poate coborî mai jos; își revine doar dacă urcă înapoi peste ${resPx ? resPx.toFixed(2) : 'VWAP'} cu volum.`
+        : (score >= 18
+          ? `Concluzie: cumpărătorii au controlul. Trendul rămâne valid cât timp stă peste ${supPx ? supPx.toFixed(2) : 'VWAP'}; următoarea zonă de rezistență/țintă este ${resPx ? resPx.toFixed(2) : 'HOD'}.`
+          : `Concluzie: semnale mixte (nici cumpărătorii, nici vânzătorii nu domină clar). Așteaptă spargere peste ${resPx ? resPx.toFixed(2) : 'rezistență'} pentru creștere sau sub ${supPx ? supPx.toFixed(2) : 'suport'} pentru scădere.`);
+
+      const keyLevels = [
+        px > 0 ? `Preț: ${px.toFixed(2)} (${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%)` : null,
+        vwap > 0 ? `VWAP: ${vwap.toFixed(2)}` : null,
+        supPx > 0 ? `Suport (VAL): ${supPx.toFixed(2)}` : null,
+        resPx > 0 ? `Rezistență: ${resPx.toFixed(2)}` : null,
+        poc > 0 ? `POC: ${poc.toFixed(2)}` : null,
+        rvol5 > 0 ? `Volum 5m: ${rvol5.toFixed(2)}x` : null
+      ].filter(Boolean).join(' · ');
+
+      sections.push({
+        heading: `Verdict ${bundle.sym}: ${verdictLbl}`,
+        bullets: [
+          `De ce: ${reasons.length ? reasons.join('; ') : 'mișcare moderată fără volum extrem'}.`,
+          actionLine,
+          keyLevels ? `Niveluri cheie: ${keyLevels}.` : null
+        ].filter(Boolean),
+        actions: [
+          { type: 'chart', sym: bundle.sym, label: `Grafic ${bundle.sym}` },
+          { type: 'sec', sym: bundle.sym, label: `Știri ${bundle.sym}` }
+        ]
+      });
+    }
+
+    // For direct "crește sau scade?" questions, stop here so the answer is crisp and readable (no 4-page jargon dump)
+    if (wantsDirection && !wantsRadar && !wantsCockpit && !wantsOrderFlow && !wantsActiveFocus && !wantsPlan && !wantsMacro) {
+      return {
+        ok: true,
+        sym: detectedSym,
+        syms: resolvedSyms,
+        mentionedInQuery,
+        query: cleanQ,
+        sessionCtx,
+        answeredAt: nowTimeRo(),
+        sections,
+        sources: 'Yahoo Finance 5m/L1 · VWAP · Volume Profile · Regim Piață SUA'
+      };
+    }
 
     if (overview) {
       const topSec = overview.sectors.slice(0, 3).map(s => `${s.sym} (${s.chgPct >= 0 ? '+' : ''}${s.chgPct.toFixed(2)}%)`).join(', ');
@@ -4572,7 +4663,7 @@ function createIntelEngine(deps) {
         : ((mktState === 'POST' || mktState === 'POSTPOST' || mktState === 'PREPRE' || mktState === 'CLOSED')
           ? finiteNum(q.overnightPrice, finiteNum(q.postMarketPrice, null))
           : null);
-      const isFromEtoroApi = asset.source === 'etoro_api';
+      const isFromEtoroApi = asset.source === 'etoro_api' || /api/i.test(String(rawPortfolio?.broker || ''));
       const livePrice = (isFromEtoroApi && Number.isFinite(Number(asset.brokerPrice)) && Number(asset.brokerPrice) > 0)
         ? Number(asset.brokerPrice)
         : ((mktState !== 'REGULAR' && Number.isFinite(extPrice) && extPrice > 0) ? extPrice : regPrice);
@@ -4626,7 +4717,7 @@ function createIntelEngine(deps) {
       const concentrationPct = totalNetPositionsValue > 0 ? (r.netValue / totalNetPositionsValue) * 100 : 0;
       const lotInsights = buildLotInsights(r.asset, r.livePrice);
       const critLots = lotInsights.filter(l => l.riskState === 'CRITICAL_SL').length;
-      const singleSlDist = (r.asset.sl && r.livePrice > 0) ? (((r.livePrice - r.asset.sl) / r.livePrice) * 100) : null;
+      const singleSlDist = (r.asset.sl && r.livePrice > 0) ? (r.asset.side === 'SHORT' ? (((r.asset.sl - r.livePrice) / r.livePrice) * 100) : (((r.livePrice - r.asset.sl) / r.livePrice) * 100)) : null;
       const minSlDistPct = lotInsights.reduce((m, l) => (l.slDistPct !== null && (m === null || l.slDistPct < m)) ? l.slDistPct : m, singleSlDist);
       const rec = classifyAndRecommendAsset({
         asset: r.asset,
@@ -4654,8 +4745,8 @@ function createIntelEngine(deps) {
         is24_7: r.asset.is24_7,
         units: r.units,
         avgOpen: r.avgOpen,
-        livePrice: Number(r.livePrice.toFixed(r.livePrice >= 1 ? 4 : 6)),
-        regPrice: Number(r.regPrice.toFixed(r.regPrice >= 1 ? 4 : 6)),
+        livePrice: Number((Number(r.livePrice) || 0).toFixed((Number(r.livePrice) || 0) >= 1 ? 4 : 6)),
+        regPrice: Number((Number(r.regPrice) || 0).toFixed((Number(r.regPrice) || 0) >= 1 ? 4 : 6)),
         extPrice: r.extPrice !== null ? Number(r.extPrice.toFixed(r.extPrice >= 1 ? 4 : 6)) : null,
         mktState: r.mktState || 'UNKNOWN',
         dayChgPct: Number((r.dayChgPct || 0).toFixed(2)),

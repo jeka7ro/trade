@@ -112,10 +112,17 @@
     const out = new Array(values.length).fill(null);
     if (values.length < period) return out;
     let sum = 0;
+    let bad = 0;
     for (let i = 0; i < values.length; i++) {
-      sum += values[i];
-      if (i >= period) sum -= values[i - period];
-      if (i >= period - 1) out[i] = sum / period;
+      const cur = Number(values[i]);
+      if (Number.isFinite(cur)) sum += cur;
+      else bad++;
+      if (i >= period) {
+        const old = Number(values[i - period]);
+        if (Number.isFinite(old)) sum -= old;
+        else bad--;
+      }
+      if (i >= period - 1 && bad === 0) out[i] = sum / period;
     }
     return out;
   }
@@ -265,8 +272,13 @@
   }
 
   function calcVWAP(bars) {
-    // Anchors per UTC day on intraday timeframes; rolling 30-bar or full-session on daily+
-    const isIntraday = bars.length > 2 && (bars[bars.length - 1].time - bars[bars.length - 2].time) < 86400;
+    // Anchors per UTC day on intraday timeframes; uses minimum positive step across recent bars so weekend/holiday gaps don't break intraday detection
+    let minStep = Infinity;
+    for (let k = Math.max(1, bars.length - 24); k < bars.length; k++) {
+      const dt = bars[k].time - bars[k - 1].time;
+      if (dt > 0 && dt < minStep) minStep = dt;
+    }
+    const isIntraday = bars.length > 2 && minStep < 86400;
     let pv = 0, v = 0, sqSum = 0;
     let lastDayKey = null;
     const vwap = [], u1 = [], l1 = [], u2 = [], l2 = [];

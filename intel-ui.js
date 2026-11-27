@@ -145,6 +145,10 @@
   function esc(s) {
     return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
+  function safeHref(u) {
+    const raw = String(u || '').trim();
+    return /^https?:\/\//i.test(raw) ? esc(raw) : '#';
+  }
 
   function renderSymAvatar(sym, sizeCls = 'sm') {
     const raw = String(sym || '').trim().toUpperCase();
@@ -269,7 +273,8 @@
         if (stateIntel.pfEditLotKey || stateIntel.pfShowEtoroConfig || stateIntel.pfShowImporter) return;
         stateIntel.portfolioTickBusy = true;
         try {
-          if (stateIntel.etoroStatus?.credentials?.configured) {
+          const curU = bridge().getUser?.();
+          if (curU?.role === 'admin' && stateIntel.etoroStatus?.credentials?.configured) {
             const tok = bridge().getAuthToken?.() || localStorage.getItem('tp_auth_token_v1') || '';
             const r = await fetch('/api/etoro/sync', {
               method: 'POST',
@@ -278,7 +283,9 @@
             if (r && r.ok) {
               const j = await r.json().catch(() => null);
               if (j?.realPortfolio?.assets?.length) {
+                stateIntel.suppressPfUpdateEvent = true;
                 try { await bridge().saveRealPortfolio?.(j.realPortfolio); } catch (_) {}
+                finally { stateIntel.suppressPfUpdateEvent = false; }
               }
             }
           }
@@ -287,7 +294,7 @@
         } finally {
           stateIntel.portfolioTickBusy = false;
         }
-      }, 4500);
+      }, 120000);
     }
   }
 
@@ -1583,7 +1590,7 @@
                         <span>${esc(n.publisher || '')} · ${esc(timeStr)}</span>
                       </div>
                       <div class="cp-news-title">${esc(n.title)}</div>
-                      ${n.link ? `<a class="cp-news-link" href="${esc(n.link)}" target="_blank" rel="noopener noreferrer">Citește știrea originală (${esc(n.publisher || 'Sursă')})</a>` : ''}
+                      ${n.link ? `<a class="cp-news-link" href="${safeHref(n.link)}" target="_blank" rel="noopener noreferrer">Citește știrea originală (${esc(n.publisher || 'Sursă')})</a>` : ''}
                     </div>
                   `;
       }).join('') || '<div style="padding:12px;color:var(--text-muted);font-size:11px;">Nicio știre proaspătă disponibilă în acest ciclu.</div>'}
@@ -1867,7 +1874,7 @@
                         ${esc(f.items.length ? f.items.join(' · ') : (f.description || 'Document SEC'))}
                       </div>
                     </div>
-                    <a class="sec-link" href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">SEC.gov</a>
+                    <a class="sec-link" href="${safeHref(f.url)}" target="_blank" rel="noopener noreferrer">SEC.gov</a>
                   </div>
                 `).join('')}
               </div>
@@ -1882,7 +1889,7 @@
             <div style="max-height:320px;overflow-y:auto;margin-bottom:10px;">
               ${(data.news || []).map(n => `
                 <div class="intel-news-item">
-                  <a class="intel-news-title" href="${esc(n.link)}" target="_blank" rel="noopener noreferrer">${esc(n.title)}</a>
+                  <a class="intel-news-title" href="${safeHref(n.link)}" target="_blank" rel="noopener noreferrer">${esc(n.title)}</a>
                   <div class="intel-news-meta">
                     <span class="pill ${n.bias === 'BULLISH' ? 'pill-buy' : (n.bias === 'BEARISH' ? 'pill-sell' : 'pill-neut')}">${esc(n.bias)}</span>
                     <span>${esc(n.category)}</span>
@@ -2957,14 +2964,21 @@
       return;
     }
 
+    if (silent && stateIntel.pfRenderBusy) return;
+    stateIntel.pfRenderBusy = true;
+    try {
     let pf = bridge().getRealPortfolio?.();
     if (!pf || !Array.isArray(pf.assets) || pf.assets.length === 0 || force) {
+      stateIntel.suppressPfUpdateEvent = true;
       try {
         const fetchedPf = await bridge().fetchRealPortfolio?.();
         if (fetchedPf && (Array.isArray(fetchedPf.assets) && fetchedPf.assets.length > 0 || !pf)) {
           pf = fetchedPf;
         }
-      } catch (_) { }
+      } catch (_) {
+      } finally {
+        stateIntel.suppressPfUpdateEvent = false;
+      }
     }
     pf = (pf && typeof pf === 'object') ? pf : { broker: 'eToro', currency: 'USD', cashAvailable: null, accountEquity: null, notes: '', assets: [] };
 
@@ -3044,6 +3058,9 @@
       if (!silent) {
         stage.innerHTML = `<div class="intel-card" style="padding:20px;color:var(--tv-red);">Eroare evaluare portofoliu: ${esc(e.message)}</div>`;
       }
+    }
+    } finally {
+      stateIntel.pfRenderBusy = false;
     }
   }
 
@@ -3548,6 +3565,11 @@
       if (!stateIntel.pfCalcTpInput) stateIntel.pfCalcTpInput = defs.tp;
     }
     const calcRawAsset = calcRow ? (pf.assets || []).find(a => a.id === calcRow.id || a.brokerSym === calcRow.brokerSym) : null;
+    if (calcRow && !stateIntel.pfCalcSlInput) {
+      const defsNow = defaultCalcInputsForRow(calcRow, calcRawAsset);
+      if (defsNow.sl) stateIntel.pfCalcSlInput = defsNow.sl;
+      if (!stateIntel.pfCalcTpInput && defsNow.tp) stateIntel.pfCalcTpInput = defsNow.tp;
+    }
     const defaultTradingCash = pf.tradingCash != null
       ? Number(pf.tradingCash).toFixed(2)
       : (pf.cashAvailable != null ? Number(pf.cashAvailable).toFixed(2) : '');
@@ -3632,7 +3654,7 @@
         </div>
       ` : ''}
 
-      ${stateIntel.pfShowEtoroConfig ? `
+      ${curUser?.role === 'admin' && stateIntel.pfShowEtoroConfig ? `
         <div class="intel-card pf-importer-card" style="margin-bottom:14px;">
           <div class="pf-sec-hdr">
             <div>
@@ -3794,11 +3816,11 @@
             <div class="adm-edit-field"><label>Simbol Live (Yahoo)</label><input id="pfEdSym" class="tv-input" value="${esc(editAsset?.sym || '')}" placeholder="auto (ex: SPCX)" /></div>
             <div class="adm-edit-field"><label>Denumire Companie</label><input id="pfEdName" class="tv-input" value="${esc(editAsset?.name || '')}" placeholder="ex: Digital Turbine Inc" /></div>
             <div class="adm-edit-field"><label>Direcție</label><select id="pfEdSide" class="tv-input"><option value="LONG" ${editAsset?.side !== 'SHORT' ? 'selected' : ''}>LONG</option><option value="SHORT" ${editAsset?.side === 'SHORT' ? 'selected' : ''}>SHORT</option></select></div>
-            <div class="adm-edit-field"><label>Unități / Cantitate Totală</label><input id="pfEdUnits" type="number" step="any" class="tv-input" value="${editAsset?.units ?? ''}" /></div>
-            <div class="adm-edit-field"><label>Preț Open Mediu</label><input id="pfEdOpen" type="number" step="any" class="tv-input" value="${editAsset?.avgOpen ?? ''}" /></div>
-            <div class="adm-edit-field"><label>Capital / Marjă Investită ($)</label><input id="pfEdInvested" type="number" step="0.01" class="tv-input" value="${editAsset?.invested ?? ''}" placeholder="opțional (pt. CFD)" /></div>
-            <div class="adm-edit-field"><label>Stop-Loss Global (opțional)</label><input id="pfEdSl" type="number" step="any" class="tv-input" value="${editAsset?.sl ?? ''}" placeholder="ex: 6.20" /></div>
-            <div class="adm-edit-field"><label>Take-Profit Global (opțional)</label><input id="pfEdTp" type="number" step="any" class="tv-input" value="${editAsset?.tp ?? ''}" placeholder="ex: 12.50" /></div>
+            <div class="adm-edit-field"><label>Unități / Cantitate Totală</label><input id="pfEdUnits" type="number" step="any" class="tv-input" value="${esc(editAsset?.units ?? '')}" /></div>
+            <div class="adm-edit-field"><label>Preț Open Mediu</label><input id="pfEdOpen" type="number" step="any" class="tv-input" value="${esc(editAsset?.avgOpen ?? '')}" /></div>
+            <div class="adm-edit-field"><label>Capital / Marjă Investită ($)</label><input id="pfEdInvested" type="number" step="0.01" class="tv-input" value="${esc(editAsset?.invested ?? '')}" placeholder="opțional (pt. CFD)" /></div>
+            <div class="adm-edit-field"><label>Stop-Loss Global (opțional)</label><input id="pfEdSl" type="number" step="any" class="tv-input" value="${esc(editAsset?.sl ?? '')}" placeholder="ex: 6.20" /></div>
+            <div class="adm-edit-field"><label>Take-Profit Global (opțional)</label><input id="pfEdTp" type="number" step="any" class="tv-input" value="${esc(editAsset?.tp ?? '')}" placeholder="ex: 12.50" /></div>
             <div class="adm-edit-field" style="grid-column: span 2;"><label>Notițe Poziție</label><input id="pfEdNotes" class="tv-input" value="${esc(editAsset?.notes || '')}" placeholder="Strategie sau condiții de ieșire..." /></div>
           </div>
           ${(editAsset?.lots || []).length ? `
@@ -3841,7 +3863,7 @@
               <label>Stop-Loss Dorit ($)</label>
               <div class="pf-step-wrap">
                 <button type="button" class="pf-step-btn" data-step-target="pfCalcSl" data-step="-0.01" title="Scade cu $0.01">−</button>
-                <input id="pfCalcSl" type="number" step="0.01" class="tv-input pf-step-inp tabular" value="${esc(stateIntel.pfCalcSlInput)}" placeholder="6.00" />
+                <input id="pfCalcSl" type="number" step="0.01" class="tv-input pf-step-inp tabular" value="${esc(stateIntel.pfCalcSlInput)}" placeholder="${esc(defaultCalcInputsForRow(calcRow, calcRawAsset).sl || 'SL')}" />
                 <button type="button" class="pf-step-btn" data-step-target="pfCalcSl" data-step="0.01" title="Crește cu $0.01">+</button>
               </div>
             </div>
@@ -4126,7 +4148,7 @@
                                 <tr class="${l.riskState === 'CRITICAL_SL' ? 'pf-lot-crit' : ''}">
                                   <td><input type="checkbox" class="pf-lot-chk" data-pfast="${esc(r.id)}" data-pflotid="${esc(l.id)}" checked /></td>
                                   <td>
-                                    <div class="pf-etoro-lot-type"><b>Buy</b> <span class="pf-tag-mono">${l.isCfd !== false ? 'CFD' : 'SPOT'}</span></div>
+                                    <div class="pf-etoro-lot-type"><b>${l.side === 'SHORT' ? 'Sell' : 'Buy'}</b> <span class="pf-tag-mono">${l.isCfd !== false ? 'CFD' : 'SPOT'}</span></div>
                                     <div class="pf-etoro-lot-date">${esc(l.openedAt || '—')}</div>
                                   </td>
                                   <td class="r tabular">${Number(l.units).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 5 })}</td>
@@ -4191,6 +4213,7 @@
       stateIntel.pfCalcTpInput = '';
       stateIntel.pfCalcCashInput = '';
       try {
+        if (bridge().getUser?.()?.role !== 'admin') { renderRealPortfolioView(true); return; }
         const tok = bridge().getAuthToken?.() || localStorage.getItem('tp_auth_token_v1') || '';
         const r = await fetch('/api/etoro/sync', {
           method: 'POST',
@@ -5817,13 +5840,21 @@
 
     window.addEventListener('tp:paperUpdated', (e) => renderPaperIntelSummary(e.detail));
 
-    window.addEventListener('tp:realPortfolioUpdated', () => {
-      stateIntel.pfEvalData = null;
-      stateIntel.pfEvalTs = 0;
-      stateIntel.pfParsePreview = null;
-      stateIntel.pfNotice = null;
-      stateIntel.pfEditAssetId = '';
-      stateIntel.pfExpandedIds.clear();
+    window.addEventListener('tp:realPortfolioUpdated', (e) => {
+      if (stateIntel.suppressPfUpdateEvent) return;
+      const nextUid = e?.detail?.userId || bridge().getUser?.()?.id || '';
+      const userChanged = Boolean(nextUid && stateIntel.pfLastUserId && nextUid !== stateIntel.pfLastUserId);
+      stateIntel.pfLastUserId = nextUid;
+      if (userChanged) {
+        stateIntel.pfEvalData = null;
+        stateIntel.pfEvalTs = 0;
+        stateIntel.pfParsePreview = null;
+        stateIntel.pfNotice = null;
+        stateIntel.pfEditAssetId = '';
+        stateIntel.pfExpandedIds.clear();
+        stateIntel.etoroStatus = null;
+        stateIntel.pfShowEtoroConfig = false;
+      }
       try {
         const savedV = localStorage.getItem(ACTIVE_WVIEW_KEY);
         if (savedV === 'admin' && stateIntel.view !== 'admin' && bridge().getUser?.()?.role === 'admin') {
@@ -5832,7 +5863,7 @@
         }
       } catch (_) { }
       if (stateIntel.view === 'portfolio' && bridge().getUser?.()) {
-        renderRealPortfolioView(true);
+        renderRealPortfolioView(true, !userChanged);
       }
     });
 

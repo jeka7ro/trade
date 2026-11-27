@@ -6,12 +6,35 @@ const TV_WS_PATH = '/socket.io/websocket?from=chart%2F';
 const TV_ORIGIN = 'https://www.tradingview.com';
 const TV_INTERVAL_MAP = {
   '1m': '1',
+  '2m': '2',
+  '3m': '3',
   '5m': '5',
+  '10m': '10',
   '15m': '15',
   '30m': '30',
+  '45m': '45',
   '60m': '60',
-  '1h': '60'
+  '1h': '60',
+  '2h': '120',
+  '4h': '240',
+  '1d': '1D',
+  '1wk': '1W'
 };
+
+const TV_REALTIME_CFD_MAP = {
+  'NQ=F': 'CAPITALCOM:US100',
+  'NAS100': 'CAPITALCOM:US100',
+  'US100': 'CAPITALCOM:US100',
+  'ES=F': 'CAPITALCOM:US500',
+  'US500': 'CAPITALCOM:US500',
+  'GC=F': 'CAPITALCOM:GOLD',
+  'CL=F': 'CAPITALCOM:OIL_CRUDE'
+};
+
+function isRealtimeCfdTicker(sym) {
+  const u = String(sym || '').trim().toUpperCase();
+  return Boolean(TV_REALTIME_CFD_MAP[u]);
+}
 
 const internalCache = new Map();
 const tvPrefixCache = new Map();
@@ -302,6 +325,15 @@ function runTvWsPackets({ timeoutMs = 1400, settleMs = 100, setup, onJson, isDon
       if (isDone()) scheduleSettle();
     };
 
+    const useTlsFallback = () => {
+      let tlsSend = () => {};
+      closeTransport = openTvTlsWs(
+        (fn) => { tlsSend = fn; setup(fn); },
+        (txt) => handleRawFrame(txt, (m) => tlsSend(m)),
+        finish
+      );
+    };
+
     if (typeof globalThis.WebSocket === 'function') {
       let ws;
       try {
@@ -309,7 +341,7 @@ function runTvWsPackets({ timeoutMs = 1400, settleMs = 100, setup, onJson, isDon
           headers: { Origin: TV_ORIGIN }
         });
       } catch (_) {
-        finish();
+        useTlsFallback();
         return;
       }
       const sendFn = (txt) => {
@@ -321,12 +353,7 @@ function runTvWsPackets({ timeoutMs = 1400, settleMs = 100, setup, onJson, isDon
       ws.onerror = finish;
       ws.onclose = finish;
     } else {
-      let tlsSend = () => {};
-      closeTransport = openTvTlsWs(
-        (fn) => { tlsSend = fn; setup(fn); },
-        (txt) => handleRawFrame(txt, (m) => tlsSend(m)),
-        finish
-      );
+      useTlsFallback();
     }
   });
 }
@@ -339,12 +366,17 @@ async function fetchTvQuotesForUsStocks(quoteObjs, { getCached = defaultCacheGet
   for (const q of (quoteObjs || [])) {
     if (!q || !q.symbol) continue;
     const sym = String(q.symbol).trim().toUpperCase();
-    if (seenSyms.has(sym) || !isUsEquityTicker(sym, q)) continue;
+    const cfdTv = TV_REALTIME_CFD_MAP[sym];
+    if (seenSyms.has(sym) || (!cfdTv && !isUsEquityTicker(sym, q))) continue;
     seenSyms.add(sym);
 
-    const cached = getCached(`tvExt:${sym}`, 4500);
+    const cached = getCached(`tvExt:${sym}`, cfdTv ? 2500 : 4500);
     if (cached) {
       resultMap.set(sym, cached);
+      continue;
+    }
+    if (cfdTv) {
+      pairs.push({ sym, tvSym: cfdTv, isCfd: true });
       continue;
     }
     const prefix = resolveTvExchangePrefix(q);
@@ -373,7 +405,7 @@ async function fetchTvQuotesForUsStocks(quoteObjs, { getCached = defaultCacheGet
           send(packTvMsg('quote_create_session', [qs]));
           send(packTvMsg('quote_set_fields', [
             qs,
-            'lp', 'lp_time', 'regular_close', 'current_session',
+            'lp', 'lp_time', 'ch', 'chp', 'prev_close_price', 'regular_close', 'current_session',
             'rtc', 'rtc_time', 'rch', 'rchp',
             'ntc', 'ntc_time', 'nch', 'nchp',
             'trade_loaded', 'night_loaded', 'hub_rt_loaded'
@@ -394,6 +426,7 @@ async function fetchTvQuotesForUsStocks(quoteObjs, { getCached = defaultCacheGet
           if (st === 'error') return true;
           const v = collected[p.tvSym];
           if (!v) return false;
+          if (p.isCfd) return v.lp != null && (v.ch != null || v.prev_close_price != null);
           const sess = String(v.current_session || '').toLowerCase();
           if (sess === 'pre_market' || sess === 'post_market') {
             return v.rtc != null || v.hub_rt_loaded === true;
@@ -437,6 +470,26 @@ async function enrichQuotesWithTvExtended(quoteObjs, cacheOpts = {}) {
     const sym = String(q.symbol).trim().toUpperCase();
     const tv = tvMap.get(sym);
     if (!tv) continue;
+    if (TV_REALTIME_CFD_MAP[sym] && tv.lp != null && isFinite(tv.lp) && tv.lp > 0) {
+      const prevCl = (tv.prev_close_price != null && isFinite(tv.prev_close_price) && tv.prev_close_price > 0)
+        ? tv.prev_close_price
+        : (tv.ch != null && isFinite(tv.ch) ? Number((tv.lp - tv.ch).toFixed(4)) : q.regularMarketPreviousClose);
+      const ch = (tv.ch != null && isFinite(tv.ch))
+        ? tv.ch
+        : (prevCl ? Number((tv.lp - prevCl).toFixed(4)) : 0);
+      const chp = (tv.chp != null && isFinite(tv.chp))
+        ? tv.chp
+        : (prevCl > 0 ? (ch / prevCl) * 100 : 0);
+      q.regularMarketPrice = tv.lp;
+      q.regularMarketChange = ch;
+      q.regularMarketChangePercent = chp;
+      if (prevCl > 0) q.regularMarketPreviousClose = prevCl;
+      q.regularMarketTime = toEpochSec(tv.lp_time) || Math.floor(Date.now() / 1000);
+      q.marketState = 'REGULAR';
+      q.exchangeDataDelayedBy = 0;
+      q.tvRealtimeSource = TV_REALTIME_CFD_MAP[sym];
+      continue;
+    }
     const mktState = String(q.marketState || '').toUpperCase();
     if (mktState === 'REGULAR') continue;
 
@@ -504,11 +557,17 @@ async function enrichQuotesWithTvExtended(quoteObjs, cacheOpts = {}) {
 
 const TV_STEP_SEC = {
   '1m': 60,
+  '2m': 120,
+  '3m': 180,
   '5m': 300,
+  '10m': 600,
   '15m': 900,
   '30m': 1800,
+  '45m': 2700,
   '60m': 3600,
-  '1h': 3600
+  '1h': 3600,
+  '2h': 7200,
+  '4h': 14400
 };
 
 function parseTvBarTuple(v) {
@@ -533,15 +592,55 @@ function parseTvBarTuple(v) {
 async function fetchTvChartSupplement(sym, yfInterval, { getCached = defaultCacheGet, setCached = defaultCacheSet } = {}) {
   const cleanSym = String(sym || '').trim().toUpperCase();
   const tvInt = TV_INTERVAL_MAP[String(yfInterval || '').toLowerCase()];
-  if (!tvInt || !isUsEquityTicker(cleanSym)) return { extendedBars: [], boatsBars: [] };
+  const cfdTvSym = TV_REALTIME_CFD_MAP[cleanSym];
+  if (!tvInt || (!cfdTvSym && !isUsEquityTicker(cleanSym))) return { extendedBars: [], boatsBars: [] };
 
   const cKey = `chartSupp:${cleanSym}:${tvInt}`;
-  const cached = getCached(cKey, 4000);
+  const cached = getCached(cKey, cfdTvSym ? 2500 : 4000);
   if (cached) return cached;
 
   let inflight = seriesInFlight.get(cKey);
   if (!inflight) {
     inflight = (async () => {
+      if (cfdTvSym) {
+        const cfdMap = new Map();
+        const csCfd = 'cs_c_' + Math.random().toString(36).slice(2, 9);
+        let cfdDone = false;
+        await runTvWsPackets({
+          timeoutMs: 2000,
+          settleMs: 60,
+          setup: (send) => {
+            send(packTvMsg('set_auth_token', ['unauthorized_user_token']));
+            send(packTvMsg('chart_create_session', [csCfd, '']));
+            send(packTvMsg('resolve_symbol', [csCfd, 'sds_sym_c', cfdTvSym]));
+            send(packTvMsg('create_series', [csCfd, 'sds_c', 's1', 'sds_sym_c', tvInt, 300, '']));
+          },
+          onJson: (msg) => {
+            const cs = msg.p?.[0];
+            if (cs === csCfd && (msg.m === 'timescale_update' || msg.m === 'du')) {
+              const list = msg.p?.[1]?.sds_c?.s;
+              if (Array.isArray(list)) {
+                for (const item of list) {
+                  const bar = parseTvBarTuple(item?.v);
+                  if (bar) cfdMap.set(bar.time, bar);
+                }
+              }
+            } else if (cs === csCfd && (msg.m === 'series_completed' || msg.m === 'symbol_error')) {
+              cfdDone = true;
+            }
+          },
+          isDone: () => cfdDone
+        });
+        const result = {
+          extendedBars: Array.from(cfdMap.values()).sort((a, b) => a.time - b.time),
+          boatsBars: [],
+          replaceAll: true,
+          source: cfdTvSym
+        };
+        setCached(cKey, result);
+        return result;
+      }
+
       const prefix = await resolveTvExchangePrefixForSym(cleanSym);
       const tvTicker = cleanSym.replace(/-/g, '.');
       const extTicker = `${prefix}:${tvTicker}`;
@@ -619,6 +718,27 @@ function mergeTvChartSupplement(payload, supp, yfInterval = '30m') {
   const extBars = Array.isArray(supp?.extendedBars) ? supp.extendedBars : [];
   const boatsBars = Array.isArray(supp?.boatsBars) ? supp.boatsBars : [];
   if (!res) return payload;
+
+  if (supp?.replaceAll) {
+    if (extBars.length < 20) return payload;
+    res.timestamp = extBars.map(b => b.time);
+    res.indicators = {
+      quote: [{
+        open: extBars.map(b => b.open),
+        high: extBars.map(b => b.high),
+        low: extBars.map(b => b.low),
+        close: extBars.map(b => b.close),
+        volume: extBars.map(b => b.volume)
+      }]
+    };
+    const lastB = extBars[extBars.length - 1];
+    if (lastB && res.meta) {
+      res.meta.regularMarketPrice = lastB.close;
+      res.meta.regularMarketTime = lastB.time;
+      res.meta.tvRealtimeSource = supp.source || 'CAPITALCOM';
+    }
+    return payload;
+  }
 
   const tsArr = Array.isArray(res.timestamp) ? res.timestamp : [];
   const q0 = res.indicators?.quote?.[0] || {};
@@ -720,8 +840,10 @@ function mergeBoatsBarsIntoChartPayload(payload, boatsBars) {
 
 module.exports = {
   TV_INTERVAL_MAP,
+  TV_REALTIME_CFD_MAP,
   toEpochSec,
   isUsEquityTicker,
+  isRealtimeCfdTicker,
   enrichQuotesWithTvExtended,
   fetchTvChartSupplement,
   mergeTvChartSupplement,

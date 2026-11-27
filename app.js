@@ -1481,9 +1481,11 @@
       getBars: () => state.bars,
       fmtPrice: fmt,
       storagePrefix: authState.user ? `tp_u_${authState.user.id}_drawings_` : 'tp_ultra_drawings_',
-      onDrawingsChange: () => {
+      onDrawingsChange: (sym) => {
+        syncDrawingsAcrossPanes(sym, overlayEngine);
         if (!authState.suppressSync && authState.token && authState.user) scheduleAuthServerSync();
       },
+      isFocused: () => state.focusedPaneId === 0,
       onToolReset: (t) => updateDrawToolUI(t)
     });
 
@@ -3338,9 +3340,7 @@
     });
     const html = `<b>TradePro · Top ${list.length} Oportunități (${dirLabel}) · ${tfLbl}</b>\n\n${lines.join('\n\n')}`;
     try {
-      const res = await fetch('/api/telegram/notify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+      const res = await fetch('/api/telegram/notify', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(authState.token ? { Authorization: `Bearer ${authState.token}` } : {}) },
         body: JSON.stringify({
           category: 'manual',
           summary: `Top ${list.length} Oportunități (${dirLabel}) ${tfLbl}`,
@@ -5599,7 +5599,11 @@
   function connectYahooLiveStream() {
     if (typeof WebSocket === 'undefined') return;
     try {
-      if (yahooWs) { try { yahooWs.close(); } catch (_) { } }
+      if (yahooWs) {
+        const oldWs = yahooWs;
+        yahooWs = null;
+        try { oldWs.onopen = oldWs.onmessage = oldWs.onclose = oldWs.onerror = null; oldWs.close(); } catch (_) { }
+      }
       yahooWs = new WebSocket('wss://streamer.finance.yahoo.com/?version=2');
       yahooWs.onopen = () => {
         yahooWsReady = true;
@@ -5632,7 +5636,11 @@
     };
     const streams = Object.keys(cryptoMap).map(k => `${k}@ticker`).join('/');
     try {
-      if (binanceWs) { try { binanceWs.close(); } catch (_) { } }
+      if (binanceWs) {
+        const oldWs = binanceWs;
+        binanceWs = null;
+        try { oldWs.onopen = oldWs.onmessage = oldWs.onclose = oldWs.onerror = null; oldWs.close(); } catch (_) { }
+      }
       binanceWs = new WebSocket(`wss://stream.binance.com:9443/stream?streams=${streams}`);
       binanceWs.onmessage = (ev) => {
         try {
@@ -6590,9 +6598,7 @@
       if (category === 'radar' && !tgClient.prefs.radarIntel) return null;
     }
     try {
-      const res = await fetch('/api/telegram/notify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+      const res = await fetch('/api/telegram/notify', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(authState.token ? { Authorization: `Bearer ${authState.token}` } : {}) },
         body: JSON.stringify({
           category,
           dedupKey: payload.dedupKey || '',
@@ -6915,9 +6921,7 @@
     try {
       const body = { prefs: tgClient.prefs };
       if (customChatId !== null) body.chatId = customChatId;
-      const res = await fetch('/api/telegram/config', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+      const res = await fetch('/api/telegram/config', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(authState.token ? { Authorization: `Bearer ${authState.token}` } : {}) },
         body: JSON.stringify(body)
       });
       const json = await res.json();
@@ -6955,9 +6959,7 @@
       btn.innerHTML = '<span>Analizez Early Radar + SEC EDGAR...</span>';
     }
     try {
-      const res = await fetch('/api/telegram/radar-scan', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+      const res = await fetch('/api/telegram/radar-scan', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(authState.token ? { Authorization: `Bearer ${authState.token}` } : {}) },
         body: JSON.stringify({ force: true })
       });
       const json = await res.json();
@@ -6989,9 +6991,7 @@
     tgClient.syncBusy = true;
     try {
       const lastPrice = state.bars.length ? state.bars[state.bars.length - 1].close : null;
-      const res = await fetch('/api/telegram/sync', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+      const res = await fetch('/api/telegram/sync', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(authState.token ? { Authorization: `Bearer ${authState.token}` } : {}) },
         body: JSON.stringify({
           activeSymbol: getActiveFocusedSymbol(),
           activeTf: state.tf,
@@ -7091,7 +7091,7 @@
         sendHubBtn.disabled = true;
         sendHubBtn.innerHTML = '<span>Trimit Taste &amp; Panou pe Telegram...</span>';
         try {
-          const res = await fetch('/api/telegram/send-controls', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+          const res = await fetch('/api/telegram/send-controls', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(authState.token ? { Authorization: `Bearer ${authState.token}` } : {}) }, body: '{}' });
           const json = await res.json();
           if (json?.ok) {
             if (Array.isArray(json.logs)) tgClient.logs = json.logs;
@@ -7111,7 +7111,7 @@
   }
 
   function initTelegramBridge() {
-    fetch('/api/telegram/status')
+    fetch('/api/telegram/status', { headers: authState.token ? { Authorization: `Bearer ${authState.token}` } : {} })
       .then(r => r.ok ? r.json() : null)
       .then(st => {
         if (!st?.ok) return;
@@ -7150,6 +7150,8 @@
     } else {
       stopReplayTimer();
       state.replay.active = false;
+      state.replay.cutMode = false;
+      document.getElementById('rpJumpBtn')?.classList.remove('active');
       state.bars = [...state.fullBars];
       bar.classList.remove('visible');
       btn.classList.remove('active');
@@ -7191,6 +7193,60 @@
   function updateReplayCounter() {
     const el = document.getElementById('rpCounter');
     if (el) el.textContent = `Bara ${state.replay.idx}/${state.fullBars.length}`;
+    const sl = document.getElementById('rpSlider');
+    if (sl && state.fullBars.length > 0) {
+      sl.min = String(Math.min(20, state.fullBars.length));
+      sl.max = String(state.fullBars.length);
+      sl.value = String(state.replay.idx);
+    }
+  }
+
+  function stepReplayBack() {
+    if (!state.replay.active) return;
+    stopReplayTimer();
+    const minIdx = Math.min(20, state.fullBars.length);
+    if (state.replay.idx > minIdx) {
+      state.replay.idx--;
+      state.bars = state.fullBars.slice(0, state.replay.idx);
+      updateReplayCounter();
+      renderChartAndQuant(false);
+    }
+  }
+
+  function scrubReplayTo(nextIdx) {
+    if (!state.replay.active || !state.fullBars.length) return;
+    stopReplayTimer();
+    const minIdx = Math.min(20, state.fullBars.length);
+    const clamped = Math.max(minIdx, Math.min(state.fullBars.length, Number(nextIdx) || minIdx));
+    state.replay.idx = clamped;
+    state.bars = state.fullBars.slice(0, state.replay.idx);
+    updateReplayCounter();
+    renderChartAndQuant(false);
+  }
+
+  function toggleReplayCutMode() {
+    if (!state.replay.active) return;
+    stopReplayTimer();
+    state.replay.cutMode = !state.replay.cutMode;
+    document.getElementById('rpJumpBtn')?.classList.toggle('active', !!state.replay.cutMode);
+    if (state.replay.cutMode) {
+      showToast('Taie Replay', 'Apasă pe orice lumânare din grafic pentru a tăia exact acolo.', 'buy');
+    }
+  }
+
+  function syncDrawingsAcrossPanes(sym, sourceOverlay) {
+    const target = String(sym || '').trim().toUpperCase();
+    if (!target) return;
+    if (overlayEngine && overlayEngine !== sourceOverlay && String(overlayEngine.symbol || '').toUpperCase() === target) {
+      overlayEngine.reloadDrawings?.();
+    }
+    if (Array.isArray(secPanes)) {
+      secPanes.forEach(p => {
+        if (p?.overlay && p.overlay !== sourceOverlay && String(p.overlay.symbol || '').toUpperCase() === target) {
+          p.overlay.reloadDrawings?.();
+        }
+      });
+    }
   }
 
   // ─── 15. MULTI-CHART LAYOUT ENGINE (1 UP TO 20 LIVE SCREENS + FOCUS) ───────
@@ -7327,8 +7383,8 @@
       paneEl.dataset.wired = '1';
       const bar = paneEl.querySelector('.sec-pane-bar');
       const tfOpts = [
-        ['100t', '100T'], ['5s', '5s'], ['15s', '15s'], ['1m', '1m'], ['5m', '5m'],
-        ['15m', '15m'], ['30m', '30m'], ['1h', '1h'], ['4h', '4h'], ['1d', '1D'], ['1wk', '1W']
+        ['100t', '100T'], ['5s', '5s'], ['15s', '15s'], ['1m', '1m'], ['2m', '2m'], ['3m', '3m'], ['5m', '5m'],
+        ['10m', '10m'], ['15m', '15m'], ['30m', '30m'], ['45m', '45m'], ['1h', '1h'], ['2h', '2h'], ['4h', '4h'], ['1d', '1D'], ['1wk', '1W']
       ];
       if (!tfOpts.some(([v]) => v === p.tf)) tfOpts.push([p.tf, String(p.tf).toUpperCase()]);
 
@@ -7549,6 +7605,26 @@
 
   async function setMultiChartLayout(layoutCode) {
     clearPaneFullscreen();
+    wirePaneBarDoubleClick(document.getElementById('tvLegendBox'), 0);
+    wirePaneBarDoubleClick(document.getElementById('primaryPfStrip'), 0);
+    const priMaxBtn = document.getElementById('priMaxBtn');
+    if (priMaxBtn && priMaxBtn.dataset.wiredMax !== '1') {
+      priMaxBtn.dataset.wiredMax = '1';
+      priMaxBtn.onclick = (e) => {
+        e.stopPropagation();
+        togglePaneFullscreen(0);
+      };
+    }
+    if (!window.__tpEscZoomWired) {
+      window.__tpEscZoomWired = true;
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && zoomedPaneId !== null) {
+          clearPaneFullscreen();
+          resizeAllCharts();
+          requestAnimationFrame(resizeAllCharts);
+        }
+      });
+    }
     const validLayouts = ['1', '2v', '2h', '3v', '4', '6', '8', '9', '10', '12', '16', '20'];
     const cleanLayout = validLayouts.includes(layoutCode) ? layoutCode : '1';
     state.layout = cleanLayout;
@@ -7773,7 +7849,14 @@
         getChart: () => p.chart,
         getSeries: () => p.candle,
         getBars: () => p.bars || [],
-        fmtPrice: fmt
+        fmtPrice: fmt,
+        storagePrefix: getDrawingPrefixForUser(authState.user?.id),
+        isFocused: () => state.focusedPaneId === p.id,
+        onDrawingsChange: (sym) => {
+          syncDrawingsAcrossPanes(sym, p.overlay);
+          if (!authState.suppressSync && authState.token && authState.user) scheduleAuthServerSync();
+        },
+        onToolReset: (t) => updateDrawToolUI(t)
       });
     }
     p.chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
@@ -9663,6 +9746,7 @@
   // Drawing Toolbar UI
   function selectDrawingTool(tool) {
     if (overlayEngine) overlayEngine.setTool(tool);
+    if (Array.isArray(secPanes)) secPanes.forEach(p => { if (p?.overlay) p.overlay.setTool(tool); });
     if (tool !== 'cursor') {
       const expPop = document.getElementById('chartExplainPopover');
       if (expPop) expPop.style.display = 'none';
@@ -10217,9 +10301,15 @@
           }
         });
       }
+      const nextDrawPref = getDrawingPrefixForUser(authState.user?.id);
       if (overlayEngine && typeof overlayEngine.setStorageScope === 'function') {
-        overlayEngine.setStorageScope(getDrawingPrefixForUser(authState.user?.id));
+        overlayEngine.setStorageScope(nextDrawPref);
       }
+      secPanes.forEach(p => {
+        if (p?.overlay && typeof p.overlay.setStorageScope === 'function') {
+          p.overlay.setStorageScope(nextDrawPref);
+        }
+      });
 
       if (authState.user) {
         try { localStorage.setItem(scopedKey('tp_ultra_last_sync_ts'), String(authState.personalState?.updatedAt || Date.now())); } catch (_) { }
@@ -10951,8 +11041,22 @@
     document.getElementById('smartSigTopBtn').onclick = () => toggleIndicator('smartSignals');
     document.getElementById('fibTopBtn')?.addEventListener('click', () => toggleIndicator('fibAuto'));
     document.getElementById('replayToggleBtn').onclick = toggleReplayMode;
+    document.getElementById('rpJumpBtn')?.addEventListener('click', toggleReplayCutMode);
+    document.getElementById('rpBackBtn')?.addEventListener('click', stepReplayBack);
     document.getElementById('rpPlayBtn').onclick = toggleReplayPlay;
     document.getElementById('rpStepBtn').onclick = stepReplayBar;
+    document.getElementById('rpSlider')?.addEventListener('input', (e) => scrubReplayTo(e.target.value));
+    if (mainChart && typeof mainChart.subscribeClick === 'function') {
+      mainChart.subscribeClick((param) => {
+        if (!state.replay.active || !state.replay.cutMode || !param?.time) return;
+        const idx = state.fullBars.findIndex(b => b.time >= param.time);
+        if (idx >= 0) {
+          state.replay.cutMode = false;
+          document.getElementById('rpJumpBtn')?.classList.remove('active');
+          scrubReplayTo(idx + 1);
+        }
+      });
+    }
     document.getElementById('rpSpeedSelect').onchange = (e) => {
       state.replay.speedMs = Number(e.target.value);
       if (state.replay.playing) { stopReplayTimer(); toggleReplayPlay(); }

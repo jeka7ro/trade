@@ -11,6 +11,7 @@ const yf = typeof YFClass === 'function'
 const {
   TV_INTERVAL_MAP,
   isUsEquityTicker,
+  isRealtimeCfdTicker,
   enrichQuotesWithTvExtended,
   fetchTvChartSupplement,
   mergeTvChartSupplement
@@ -361,11 +362,25 @@ exports.handler = async (event) => {
     }
   }
 
-  // Serverless Telegram Bridge support on Netlify
+  // Serverless Telegram Bridge support on Netlify (strictly admin-only)
   if (evPath.includes('/api/telegram/')) {
+    const jsonResp = (code, obj) => ({ statusCode: code, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json; charset=utf-8' }, body: JSON.stringify(obj) });
+    const tgAuth = await handleAuthApiRequest({
+      method: 'GET',
+      pathname: '/api/auth/me',
+      headers: event.headers || {}
+    }).catch(() => null);
+    if (!tgAuth?.body?.authenticated || tgAuth?.body?.user?.role !== 'admin') {
+      if (evPath.endsWith('/status')) {
+        return jsonResp(200, { ok: true, configured: false, botOk: false, botUsername: '', chatId: '', pollingActive: false, prefs: { enabled: false }, logs: [] });
+      }
+      if (evPath.endsWith('/sync')) {
+        return jsonResp(200, { ok: true, botOk: false, prefs: { enabled: false }, logs: [], uiActions: [] });
+      }
+      return jsonResp(403, { ok: false, error: 'Acces Telegram rezervat exclusiv administratorului.' });
+    }
     const tok = process.env.TELEGRAM_TOKEN || '';
     const chat = process.env.CHAT_ID || '';
-    const jsonResp = (code, obj) => ({ statusCode: code, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json; charset=utf-8' }, body: JSON.stringify(obj) });
     const bodyObj = event.body ? (() => { try { return JSON.parse(event.body); } catch (_) { return {}; } })() : {};
 
     if (evPath.endsWith('/status')) {
@@ -519,7 +534,7 @@ exports.handler = async (event) => {
       const includePrePost = parsed.searchParams.get('includePrePost') === 'true';
       const period1 = rangeToPeriod1(range, yfInterval);
 
-      const wantExt = includePrePost && TV_INTERVAL_MAP[yfInterval] && isUsEquityTicker(rawSym);
+      const wantExt = TV_INTERVAL_MAP[yfInterval] && (isRealtimeCfdTicker(rawSym) || (includePrePost && isUsEquityTicker(rawSym)));
       const [ch, tvSupp] = await Promise.all([
         yf.chart(rawSym, { period1, interval: yfInterval, includePrePost }, { validateResult: false }),
         wantExt ? fetchTvChartSupplement(rawSym, yfInterval).catch(() => null) : Promise.resolve(null)
@@ -594,8 +609,10 @@ exports.handler = async (event) => {
       };
     }
 
-    if (parsed.hostname.includes('tradingview.com')) {
+    const hostLow = String(parsed.hostname || '').toLowerCase();
+    if (hostLow === 'tradingview.com' || hostLow.endsWith('.tradingview.com')) {
       const tvRes = await fetch(targetUrl, {
+        redirect: 'manual',
         headers: {
           'Origin': 'https://www.tradingview.com',
           'Referer': 'https://www.tradingview.com/',
@@ -611,7 +628,20 @@ exports.handler = async (event) => {
       };
     }
 
-    // Fallback generic HTTPS request
+    // Fallback generic HTTPS request — strict market-data domain allowlist (anti-SSRF)
+    const ALLOWED_PROXY_HOSTS = [
+      'finance.yahoo.com', 'query1.finance.yahoo.com', 'query2.finance.yahoo.com',
+      'api.binance.com', 'api.coingecko.com', 'finnhub.io', 'cdn.cboe.com',
+      'data.sec.gov', 'www.sec.gov', 'www.nasdaqtrader.com'
+    ];
+    const isAllowedHost = parsed.protocol === 'https:' && ALLOWED_PROXY_HOSTS.some(h => hostLow === h || hostLow.endsWith('.' + h));
+    if (!isAllowedHost) {
+      return {
+        statusCode: 403,
+        headers: { ...CORS_HEADERS, 'Content-Type': 'application/json; charset=utf-8' },
+        body: JSON.stringify({ error: `Domeniu nepermis în proxy: ${hostLow}` })
+      };
+    }
     const rawBody = await new Promise((resolve, reject) => {
       https.get(targetUrl, {
         headers: { 'User-Agent': 'Mozilla/5.0', 'Accept': 'application/json' }

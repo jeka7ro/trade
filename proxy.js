@@ -21,6 +21,7 @@ const {
   TV_INTERVAL_MAP,
   toEpochSec,
   isUsEquityTicker,
+  isRealtimeCfdTicker,
   enrichQuotesWithTvExtended,
   fetchTvChartSupplement,
   mergeTvChartSupplement
@@ -189,7 +190,7 @@ async function handleYahooProxyTarget(targetUrlRaw) {
     const validIntervals = new Set(['1m', '2m', '5m', '15m', '30m', '60m', '90m', '1h', '1d', '5d', '1wk', '1mo', '3mo']);
     const yfInterval = validIntervals.has(interval) ? interval : '1d';
     const period1 = rangeToPeriod1(range, yfInterval);
-    const wantExt = includePrePost && TV_INTERVAL_MAP[yfInterval] && isUsEquityTicker(rawSym);
+    const wantExt = TV_INTERVAL_MAP[yfInterval] && (isRealtimeCfdTicker(rawSym) || (includePrePost && isUsEquityTicker(rawSym)));
 
     const [ch, tvSupp] = await Promise.all([
       yf.chart(rawSym, { period1, interval: yfInterval, includePrePost }, { validateResult: false }),
@@ -281,13 +282,15 @@ async function handleYahooProxyTarget(targetUrlRaw) {
     return payload;
   }
 
-  // 3b. Official TradingView Symbol & LogoID Directory
-  if (parsed.hostname.includes('tradingview.com')) {
+  // 3b. Official TradingView Symbol & LogoID Directory (strict domain check)
+  const hostLow = String(parsed.hostname || '').toLowerCase();
+  if (hostLow === 'tradingview.com' || hostLow.endsWith('.tradingview.com')) {
     const cacheKey = `tvsym:${targetUrlRaw}`;
     const cached = getCached(cacheKey, 3600 * 1000);
     if (cached) return cached;
 
     const res = await fetch(targetUrlRaw, {
+      redirect: 'manual',
       headers: {
         'Origin': 'https://www.tradingview.com',
         'Referer': 'https://www.tradingview.com/',
@@ -301,7 +304,16 @@ async function handleYahooProxyTarget(targetUrlRaw) {
     return payload;
   }
 
-  // 4. Generic HTTPS fallback
+  // 4. Generic HTTPS fallback — strict market-data domain allowlist (anti-SSRF)
+  const ALLOWED_PROXY_HOSTS = [
+    'finance.yahoo.com', 'query1.finance.yahoo.com', 'query2.finance.yahoo.com',
+    'api.binance.com', 'api.coingecko.com', 'finnhub.io', 'cdn.cboe.com',
+    'data.sec.gov', 'www.sec.gov', 'www.nasdaqtrader.com'
+  ];
+  const isAllowedHost = parsed.protocol === 'https:' && ALLOWED_PROXY_HOSTS.some(h => hostLow === h || hostLow.endsWith('.' + h));
+  if (!isAllowedHost) {
+    throw new Error(`Domeniu nepermis în proxy: ${hostLow}`);
+  }
   return new Promise((resolve, reject) => {
     https.get(targetUrlRaw, {
       headers: {
@@ -3655,7 +3667,25 @@ const requestHandler = async (req, res) => {
     }
   }
 
-  // ─── TELEGRAM BRIDGE REST API ──────────────────────────────────────────────
+  // ─── TELEGRAM BRIDGE REST API (STRICTLY ADMIN-ONLY) ────────────────────────
+  if (pathname.startsWith('/api/telegram/')) {
+    const tgAuth = await handleAuthApiRequest({
+      method: 'GET',
+      pathname: '/api/auth/me',
+      headers: req.headers || {}
+    }).catch(() => null);
+    const isAdminTg = Boolean(tgAuth?.body?.authenticated && tgAuth?.body?.user?.role === 'admin');
+    if (!isAdminTg) {
+      if (pathname === '/api/telegram/status' && req.method === 'GET') {
+        return sendJson(res, 200, { ok: true, configured: false, botOk: false, botUsername: '', botFirstName: '', maskedToken: '', chatId: '', pollingActive: false, prefs: { enabled: false }, rateStats: {}, logs: [] });
+      }
+      if (pathname === '/api/telegram/sync' && req.method === 'POST') {
+        return sendJson(res, 200, { ok: true, botOk: false, prefs: { enabled: false }, logs: [], uiActions: [] });
+      }
+      return sendJson(res, 403, { ok: false, error: 'Acces Telegram rezervat exclusiv administratorului.' });
+    }
+  }
+
   if (pathname === '/api/telegram/status' && req.method === 'GET') {
     return sendJson(res, 200, {
       ok: true,
@@ -3873,10 +3903,20 @@ const requestHandler = async (req, res) => {
     }
   }
 
-  // Static Frontend Server (Zero-Cache so edits appear immediately on refresh)
+  // Static Frontend Server (Zero-Cache + strict blocklist for secrets/state/backend files)
   const relPath = pathname === '/' ? '/index.html' : pathname;
+  const lowRel = relPath.toLowerCase();
+  const isBlockedStatic = (
+    /(^|\/)\./.test(lowRel) ||
+    lowRel.includes('..') ||
+    lowRel.includes('_state.json') ||
+    lowRel.endsWith('.bak') ||
+    lowRel.startsWith('/netlify/') ||
+    lowRel.startsWith('/node_modules/') ||
+    /^\/(proxy|intel-backend|etoro-sync-service|package|package-lock|netlify\.toml)/.test(lowRel)
+  );
   const safePath = path.resolve(__dirname, '.' + relPath);
-  if (safePath.startsWith(__dirname) && fs.existsSync(safePath) && fs.statSync(safePath).isFile()) {
+  if (!isBlockedStatic && safePath.startsWith(__dirname + path.sep) && fs.existsSync(safePath) && fs.statSync(safePath).isFile()) {
     const ext = path.extname(safePath).toLowerCase();
     const mimeMap = {
       '.html': 'text/html; charset=utf-8',

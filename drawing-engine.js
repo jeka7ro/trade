@@ -25,6 +25,7 @@
       this.symbol = '';
       this.storagePrefix = opts.storagePrefix || 'tp_ultra_drawings_';
       this.onDrawingsChange = typeof opts.onDrawingsChange === 'function' ? opts.onDrawingsChange : null;
+      this.isFocused = typeof opts.isFocused === 'function' ? opts.isFocused : null;
       this.drawings = [];
       this.draft = null; // First point clicked while drawing 2-point shapes
       this.mousePt = null;
@@ -78,6 +79,11 @@
     setStorageScope(prefix) {
       this.storagePrefix = prefix || 'tp_ultra_drawings_';
       this.draft = null;
+      this._loadDrawings();
+      this.requestRender();
+    }
+
+    reloadDrawings() {
       this._loadDrawings();
       this.requestRender();
     }
@@ -358,6 +364,7 @@
       });
 
       window.addEventListener('keydown', (e) => {
+        if (this.isFocused && !this.isFocused()) return;
         if (e.key === 'Escape' && (this.draft || this.tool !== 'cursor')) {
           this.draft = null;
           this.setTool('cursor');
@@ -1381,6 +1388,172 @@
         ctx.strokeRect(left, top, rw, rh);
         this._drawHandle(ctx, a.x, a.y, '#2962ff');
         this._drawHandle(ctx, b.x, b.y, '#2962ff');
+        ctx.restore();
+        return;
+      }
+
+      if (d.type === 'frvp') {
+        const series = this.getSeries ? this.getSeries() : null;
+        const bars = (this.getBars ? this.getBars() : []) || [];
+        const tMin = Math.min(Number(d.p1.time) || 0, Number(d.p2.time) || 0);
+        const tMax = Math.max(Number(d.p1.time) || 0, Number(d.p2.time) || 0);
+        const left = Math.min(a.x, b.x);
+        const right = Math.max(a.x, b.x);
+        const rw = Math.max(24, right - left);
+        const sub = bars.filter(bar => bar && bar.time >= tMin && bar.time <= tMax);
+
+        ctx.save();
+        if (!sub.length || !series) {
+          const top = Math.min(a.y, b.y);
+          const rh = Math.max(20, Math.abs(b.y - a.y));
+          ctx.fillStyle = 'rgba(245, 158, 11, 0.10)';
+          ctx.strokeStyle = '#f59e0b';
+          ctx.setLineDash([4, 3]);
+          ctx.fillRect(left, top, rw, rh);
+          ctx.strokeRect(left, top, rw, rh);
+          ctx.setLineDash([]);
+          this._drawTag(ctx, left + rw / 2, top - 10 < 14 ? top + 14 : top - 10, 'FRVP · Selectează interval', '#1e222d', '#f59e0b', 'center');
+          ctx.restore();
+          return;
+        }
+
+        let hi = -Infinity, lo = Infinity;
+        for (const bar of sub) {
+          if (bar.high > hi) hi = bar.high;
+          if (bar.low < lo) lo = bar.low;
+        }
+        if (!Number.isFinite(hi) || !Number.isFinite(lo) || hi <= lo) {
+          ctx.restore();
+          return;
+        }
+
+        const binsCount = 28;
+        const step = (hi - lo) / binsCount;
+        const bins = Array.from({ length: binsCount }, (_, i) => ({
+          low: lo + i * step,
+          high: lo + (i + 1) * step,
+          mid: lo + (i + 0.5) * step,
+          buy: 0,
+          sell: 0,
+          total: 0
+        }));
+
+        let totalVol = 0;
+        for (const bar of sub) {
+          const v = Math.max(1, Number(bar.volume) || 1);
+          const isUp = bar.close >= bar.open;
+          const bLo = Math.max(0, Math.min(binsCount - 1, Math.floor((bar.low - lo) / step)));
+          const bHi = Math.max(0, Math.min(binsCount - 1, Math.floor((bar.high - lo) / step)));
+          const span = Math.max(1, bHi - bLo + 1);
+          const perBin = v / span;
+          for (let i = bLo; i <= bHi; i++) {
+            if (isUp) bins[i].buy += perBin;
+            else bins[i].sell += perBin;
+            bins[i].total += perBin;
+          }
+          totalVol += v;
+        }
+
+        let pocIdx = 0;
+        let maxBinVol = 0;
+        for (let i = 0; i < binsCount; i++) {
+          if (bins[i].total > maxBinVol) {
+            maxBinVol = bins[i].total;
+            pocIdx = i;
+          }
+        }
+
+        // Compute 70% Value Area expanding from POC
+        const targetVaVol = totalVol * 0.70;
+        let vaVol = bins[pocIdx].total;
+        let vaLowIdx = pocIdx;
+        let vaHighIdx = pocIdx;
+        while (vaVol < targetVaVol && (vaLowIdx > 0 || vaHighIdx < binsCount - 1)) {
+          const downVol = vaLowIdx > 0 ? bins[vaLowIdx - 1].total : -1;
+          const upVol = vaHighIdx < binsCount - 1 ? bins[vaHighIdx + 1].total : -1;
+          if (upVol >= downVol && vaHighIdx < binsCount - 1) {
+            vaHighIdx++;
+            vaVol += bins[vaHighIdx].total;
+          } else if (vaLowIdx > 0) {
+            vaLowIdx--;
+            vaVol += bins[vaLowIdx].total;
+          } else {
+            break;
+          }
+        }
+
+        const yTop = series.priceToCoordinate(hi);
+        const yBot = series.priceToCoordinate(lo);
+        const yVah = series.priceToCoordinate(bins[vaHighIdx].high);
+        const yVal = series.priceToCoordinate(bins[vaLowIdx].low);
+        const yPoc = series.priceToCoordinate(bins[pocIdx].mid);
+        if (yTop == null || yBot == null || yPoc == null) {
+          ctx.restore();
+          return;
+        }
+
+        const boxTop = Math.min(yTop, yBot);
+        const boxBot = Math.max(yTop, yBot);
+        const boxH = Math.max(10, boxBot - boxTop);
+
+        // Range vertical borders
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(left, boxTop); ctx.lineTo(left, boxBot);
+        ctx.moveTo(right, boxTop); ctx.lineTo(right, boxBot);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Shaded 70% Value Area background
+        if (yVah != null && yVal != null) {
+          const vaTop = Math.min(yVah, yVal);
+          const vaH = Math.max(2, Math.abs(yVal - yVah));
+          ctx.fillStyle = 'rgba(10, 132, 255, 0.08)';
+          ctx.fillRect(left, vaTop, rw, vaH);
+          ctx.strokeStyle = 'rgba(10, 132, 255, 0.48)';
+          ctx.setLineDash([4, 3]);
+          ctx.beginPath();
+          ctx.moveTo(left, vaTop); ctx.lineTo(right, vaTop);
+          ctx.moveTo(left, vaTop + vaH); ctx.lineTo(right, vaTop + vaH);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        // Draw Buy/Sell volume histogram bars anchored to left edge
+        const maxBarW = Math.min(Math.max(36, rw * 0.44), 190);
+        for (let i = 0; i < binsCount; i++) {
+          const bObj = bins[i];
+          if (bObj.total <= 0 || maxBinVol <= 0) continue;
+          const y1 = series.priceToCoordinate(bObj.high);
+          const y2 = series.priceToCoordinate(bObj.low);
+          if (y1 == null || y2 == null) continue;
+          const by = Math.min(y1, y2);
+          const bh = Math.max(1.5, Math.abs(y2 - y1) - 1);
+          const inVa = i >= vaLowIdx && i <= vaHighIdx;
+          const totalW = (bObj.total / maxBinVol) * maxBarW;
+          const buyW = totalW * (bObj.buy / bObj.total);
+          const sellW = totalW - buyW;
+          ctx.fillStyle = inVa ? 'rgba(8, 153, 129, 0.62)' : 'rgba(8, 153, 129, 0.28)';
+          if (buyW > 0.5) ctx.fillRect(left + 1, by, buyW, bh);
+          ctx.fillStyle = inVa ? 'rgba(242, 54, 69, 0.56)' : 'rgba(242, 54, 69, 0.25)';
+          if (sellW > 0.5) ctx.fillRect(left + 1 + buyW, by, sellW, bh);
+        }
+
+        // POC Line + Badge
+        ctx.strokeStyle = '#f59e0b';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(left, yPoc);
+        ctx.lineTo(right, yPoc);
+        ctx.stroke();
+
+        const fmtVol = (v) => v >= 1e6 ? `${(v / 1e6).toFixed(2)}M` : (v >= 1e3 ? `${(v / 1e3).toFixed(1)}K` : `${Math.round(v)}`);
+        const hdrTxt = `FRVP · POC ${this.fmtPrice(bins[pocIdx].mid)} · VA ${this.fmtPrice(bins[vaLowIdx].low)}–${this.fmtPrice(bins[vaHighIdx].high)} · Vol ${fmtVol(totalVol)}`;
+        this._drawTag(ctx, left + rw / 2, boxTop - 10 < 14 ? boxTop + 14 : boxTop - 10, hdrTxt, '#1e222d', '#f59e0b', 'center');
+        this._drawHandle(ctx, left, yPoc, '#f59e0b');
+        this._drawHandle(ctx, right, yPoc, '#f59e0b');
         ctx.restore();
         return;
       }
